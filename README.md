@@ -74,16 +74,24 @@ once the bundled Pi version includes its change.
 CrystalHeart uses GNOME by default in GDM. The KDE Plasma session is disabled;
 standalone KDE applications and GSConnect remain available.
 
-For HDR with Steam Input in a Plasma session, run Proton through nested Gamescope on
-XWayland. Leave `PROTON_ENABLE_WAYLAND` unset. The system enables Gamescope's
-Vulkan WSI layer. In the game's Steam launch options:
+For HDR with Steam Input in GNOME or Plasma Wayland, enable HDR on the display
+that will host the game. Run Proton through nested Gamescope on XWayland: leave
+`PROTON_ENABLE_WAYLAND` unset. The system enables Gamescope's Vulkan WSI layer.
+In the game's Steam launch options:
 
 ```text
 gamescope -f --hdr-enabled -e --virtual-connector-strategy SingleApplication -- %command%
 ```
 
-`SingleApplication` goes after `-e` so the nested compositor selects the game
-window instead of waiting for Steam to select it.
+`SingleApplication` goes after `-e` so Gamescope selects the game window instead
+of waiting for Steam. Gamescope sets `DXVK_HDR=1` for the game when it detects HDR;
+enable HDR in the game's settings as well.
+
+Stock Gamescope 3.16.31 rejects Mutter's HDR10 support because Mutter doesn't
+advertise optional scRGB and mastering-metadata features. CrystalHeart backports
+[Gamescope #2358](https://github.com/ValveSoftware/gamescope/pull/2358) to negotiate
+HDR10 separately, and composites scRGB to HDR10 when Mutter can't accept scRGB
+directly. Remove both patches once the pinned Gamescope release handles both paths.
 
 ## Shared agent skills
 

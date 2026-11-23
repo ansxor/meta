@@ -24,6 +24,16 @@
   programs.gamescope = {
     enable = true;
     enableWsi = true;
+    package = pkgs.gamescope.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        (pkgs.fetchurl {
+          name = "gamescope-wayland-hdr10-capabilities.patch";
+          url = "https://github.com/ValveSoftware/gamescope/commit/9be6da013f0251460c9ade299d886c075de103b6.patch";
+          hash = "sha256-sZks45ui+iV3P5GYCcWGPTHR3qpn00ZoZd8Is7plqrk=";
+        })
+        ./gamescope-wayland-scrgb.patch
+      ];
+    });
   };
 
   hardware.steam-hardware.enable = true;
