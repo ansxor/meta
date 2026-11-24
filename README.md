@@ -69,7 +69,9 @@ LearnHarness applies a local catalog patch for GPT-6.2 Sol and Astra to the
 upstream AppImage at build time. The ChatGPT picker still only shows models
 reported by the connected account. The package also backports the Codex
 prompt-caching fix for [Pi #12273](https://github.com/earendil-works/pi/issues/12273).
-Drop each patch once the bundled Pi version includes its change.
+Drop each patch once the bundled Pi version includes its change. The launcher
+also finds the mise-managed `claude` when it is missing from the desktop `PATH`.
+Enable it under **Settings → Providers → External CLI → Claude Code**.
 
 CrystalHeart uses GNOME by default in GDM. The KDE Plasma session is disabled;
 standalone KDE applications and GSConnect remain available.

@@ -3,6 +3,7 @@
 {
   appimageTools,
   fetchurl,
+  mise,
 }:
 
 let
@@ -25,6 +26,12 @@ in
 appimageTools.wrapAppImage {
   inherit pname version contents;
   passthru = { inherit src; };
+
+  profile = ''
+    if ! command -v claude >/dev/null && claudeBin="$(${mise}/bin/mise which claude 2>/dev/null)"; then
+      export PATH="$PATH:''${claudeBin%/*}"
+    fi
+  '';
 
   extraInstallCommands = ''
     install -Dm444 ${contents}/*.desktop -t $out/share/applications
