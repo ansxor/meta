@@ -17,7 +17,7 @@ let
   contents = appimageTools.extract {
     inherit pname version src;
     postExtract = ''
-      patch --directory="$out" --strip=1 --fuzz=0 < ${./gpt-6.2-sol.patch}
+      patch --directory="$out" --strip=1 --fuzz=0 < ${./gpt-6.2.patch}
       patch --directory="$out" --strip=1 --fuzz=0 < ${./pi-codex-prompt-cache.patch}
     '';
   };
