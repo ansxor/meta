@@ -118,6 +118,11 @@ launches Cua Driver from `~/.local/bin/cua-driver`. Install Cua Driver there
 before use. Before the first switch, move any existing unmanaged MCP config
 aside; migrate any other server entries into `hosts/macbook/home/dotfiles.nix`.
 
+T3 Code runs Antigravity ACP with an isolated profile. On switch, Home Manager
+links the shared MCP config into existing T3 Antigravity profiles with missing
+or empty configs, leaving custom configs alone. After adding a T3 profile,
+run another switch, then start a fresh Antigravity ACP session.
+
 ## Docs
 
 - [Configuration harness](docs/config-harness.md)

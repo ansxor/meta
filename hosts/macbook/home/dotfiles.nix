@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, lib, ... }:
 
 let
   repo = "${config.home.homeDirectory}/Workspace/meta/dotfiles";
@@ -28,6 +28,22 @@ in
       args = [ "mcp" ];
     };
   };
+
+  home.activation.linkT3AntigravityMcp = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    for providerConfig in "$HOME"/.t3/userdata/providers/antigravity/*/config; do
+      [ -d "$providerConfig" ] || continue
+      target="$providerConfig/mcp_config.json"
+      source="$HOME/.gemini/config/mcp_config.json"
+      if [ -L "$target" ] && [ "$(/usr/bin/readlink "$target")" = "$source" ]; then
+        continue
+      fi
+      if [ -L "$target" ] || { [ -e "$target" ] && { [ ! -f "$target" ] || [ -s "$target" ]; }; }; then
+        warnEcho "Leaving existing T3 Antigravity MCP config untouched: $target"
+        continue
+      fi
+      run /bin/ln -shf "$source" "$target"
+    done
+  '';
 
   # Pi coding agent — tracked config files symlinked so Pi can write updates
   # (lastChangelogVersion, trust additions) back to the repo.
