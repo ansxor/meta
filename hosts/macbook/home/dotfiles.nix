@@ -22,6 +22,13 @@ in
     "nvim".source = config.lib.file.mkOutOfStoreSymlink "${repo}/nvim";
   };
 
+  home.file.".gemini/config/mcp_config.json".text = builtins.toJSON {
+    mcpServers.cua-driver = {
+      command = "${config.home.homeDirectory}/.local/bin/cua-driver";
+      args = [ "mcp" ];
+    };
+  };
+
   # Pi coding agent — tracked config files symlinked so Pi can write updates
   # (lastChangelogVersion, trust additions) back to the repo.
   # models.json holds no secrets (local endpoints only); a remote provider's

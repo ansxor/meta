@@ -111,6 +111,13 @@ restricts its harnesses. Antigravity's App, IDE, and CLI share
 The shared `herdr-delegation` skill reads the installed `hc --skill` manual
 and launches subagents in separate tabs from the main agent in Herdr Desktop.
 
+## Antigravity MCP on MacBook
+
+Home Manager manages `~/.gemini/config/mcp_config.json` for Antigravity and
+launches Cua Driver from `~/.local/bin/cua-driver`. Install Cua Driver there
+before use. Before the first switch, move any existing unmanaged MCP config
+aside; migrate any other server entries into `hosts/macbook/home/dotfiles.nix`.
+
 ## Docs
 
 - [Configuration harness](docs/config-harness.md)
