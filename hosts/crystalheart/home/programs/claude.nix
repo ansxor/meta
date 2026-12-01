@@ -12,7 +12,6 @@ in
 {
   home.file = {
     ".claude/settings.json".source = link "${claude}/settings.json";
-    ".claude/CLAUDE.md".source = link "${claude}/CLAUDE.md";
     ".claude/agents".source = link "${claude}/agents";
   };
 }

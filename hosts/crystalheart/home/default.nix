@@ -14,6 +14,7 @@
     ./packages/gaming.nix
     ./packages/media.nix
     ../../../modules/home/agent-skills.nix
+    ../../../modules/home/agent-persona.nix
     ./programs/claude.nix
     ./programs/desktop-config.nix
     ./programs/easyeffects.nix

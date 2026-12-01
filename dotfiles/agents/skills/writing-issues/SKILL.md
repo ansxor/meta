@@ -35,6 +35,10 @@ State the whole problem, including the cause and its effect when known: "Globall
 - When the issue tracks a targeted set of distinct features that are all intended (e.g. "Competitive netplay Land Maker features": enforced mirrors, one-side colorblind palettes, expanded board selection, a different board RNG), list them as plain bullets: one short noun phrase each, no checkboxes, no how. Put context, sources and prior art in prose after the list.
 - Point to prior art when it explains the idea (e.g. foot's `footserver`/`footclient`).
 
+## Screenshots
+
+`gh issue create` and `gh issue edit` both take `--attach '<file>#<alt text>'` (up to 50 files; `edit` takes one issue). It uploads to GitHub's `user-attachments` and inserts a stable URL. A body reference such as `![alt](./shot.png)` is rewritten to the uploaded asset; on `edit`, with no body flag it appends to the issue's current body. Paths resolve from the current directory, so pass absolute paths for images that live outside the repo.
+
 ## Not in the body
 
 Implementation plans, task lists and acceptance checklists. Bring them up in chat or a later comment when the work starts.

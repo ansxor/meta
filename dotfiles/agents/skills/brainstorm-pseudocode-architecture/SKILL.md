@@ -4,10 +4,9 @@ description: >
   Interactive pseudocode-architecture refactor: discover the codebase,
   propose the architecture as a short pseudocode sketch, iterate on it
   with the user, and only after explicit agreement hand it to the
-  implementer agent. Use when the user wants to discuss,
-  review, or shape architectural improvements, codebase
-  simplification, flatter hierarchies, or clearer data flow before
-  any code changes.
+  implementer agent. Manual invocation only, via
+  /skill:brainstorm-pseudocode-architecture.
+disable-model-invocation: true
 ---
 
 # Goal

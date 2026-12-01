@@ -9,6 +9,7 @@
     ./packages/development.nix
     ./packages/media.nix
     ../../../modules/home/agent-skills.nix
+    ../../../modules/home/agent-persona.nix
     ./programs/fish.nix
     ./programs/git.nix
     ./programs/omp.nix

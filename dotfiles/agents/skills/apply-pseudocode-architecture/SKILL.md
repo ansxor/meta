@@ -6,9 +6,8 @@ description: >
   architecture and writes an implementation plan, the
   implementer agent (Sonnet 5.5, vibe-style director)
   implements it and resolves details, then the result is validated.
-  Use when the user asks to apply, just do, or autonomously carry out
-  an architectural refactor, codebase simplification, or flattening
-  without reviewing a proposal first.
+  Manual invocation only, via /skill:apply-pseudocode-architecture.
+disable-model-invocation: true
 ---
 
 # Goal

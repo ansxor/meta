@@ -22,6 +22,10 @@ Name what the PR does and the effect, including the cause when it's a fix. Long 
 
 One or two sentences: what it changes and why, including the odd symptom that led to it. Add a screenshot for UI changes.
 
+## Screenshots
+
+`gh pr create` and `gh pr edit` both take `--attach '<file>#<alt text>'` (up to 50 files). It uploads to GitHub's `user-attachments` and puts a stable URL in the body. A markdown reference in the body such as `![alt](./shot.png)` is rewritten to the uploaded asset, so write the body with local paths and attach the same files; with no body flag, `--attach` appends the upload to the existing body. Run it from inside the repo, since `gh pr create` resolves the head branch through git, and keep the image files there or pass absolute paths.
+
 ## Larger PRs
 
 - When the PR does more than one distinct thing, give each its own `##` section named after that piece of work (e.g. `## Kirameki (Star Road)`, `## Audio routing and HLE output`). Sections shouldn't overlap: each change belongs in one section, and shared plumbing sits with the change that forced it.
@@ -53,7 +57,7 @@ Verification/test sections, CI status, file lists, implementation plans, task li
 - Open every permalink target at the SHA and confirm the lines are the ones meant.
 - Check summary titles: are they unbolded concrete actions (`Swapped...`, `Added...`, `Removed...`, `Fixed...`) rather than category names?
 - Are 1-sentence minor items in plain bullets rather than empty-feeling folds?
-- Re-read the pushed body (`gh pr view <n> --json body`) to confirm it landed intact.
+- Re-read the pushed body (`gh pr view <n> --json body`) to confirm it landed intact and every attachment was rewritten to a `user-attachments` URL.
 
 ## Examples
 

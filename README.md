@@ -103,6 +103,9 @@ restricts its harnesses. Antigravity's App, IDE, and CLI share
 `~/.gemini/config/skills/`. On CrystalHeart, launch the desktop app with
 `antigravity` and view active skills under **Settings → Projects → Customizations**.
 
+The shared `herdr-delegation` skill reads the installed `hc --skill` manual
+and launches subagents in separate tabs from the main agent in Herdr Desktop.
+
 ## Docs
 
 - [Configuration harness](docs/config-harness.md)
