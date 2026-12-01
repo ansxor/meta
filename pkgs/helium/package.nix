@@ -65,11 +65,11 @@ let
 in
 stdenv.mkDerivation rec {
   pname = "helium";
-  version = "0.20.3.1";
+  version = "0.22.5.1";
 
   src = fetchurl {
     url = "https://github.com/imputnet/helium-linux/releases/download/${version}/helium-${version}-x86_64_linux.tar.xz";
-    hash = "sha256-N1nqTpW/TvSgpkd+PXNXaw8DkG8ugDVydb/Gysr7X6w=";
+    hash = "sha256-LVuh4DxNoGHemt8rcUuWerVbewF7N82TCA/bl8ADiIY=";
   };
 
   nativeBuildInputs = [

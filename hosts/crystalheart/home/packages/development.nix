@@ -17,6 +17,7 @@
 
     # Coding agents and skill tooling
     antigravity-hub
+    (callPackage ../../../../pkgs/ovnfs/package.nix { })
     (callPackage ../../../../pkgs/statechart/package.nix { })
 
     # Toolchains

@@ -65,6 +65,11 @@ nix build .#darwinConfigurations.macbook.system -o result-system
 New files must be tracked by git (`git add -N <file>`): the flake is evaluated
 from the git tree and ignores untracked files.
 
+CrystalHeart installs `ovnfs` through Home Manager. Run `ovnfs new` from a
+project directory to open a copy-on-write checkout. It uses NixOS's
+`fusermount3` wrapper; update it in `pkgs/ovnfs/package.nix`, not with
+`ovnfs update`.
+
 LearnHarness applies a local catalog patch for GPT-6.2 Sol and Astra to the
 upstream AppImage at build time. The ChatGPT picker still only shows models
 reported by the connected account. The package also backports the Codex

@@ -182,6 +182,10 @@
     MOZ_ENABLE_WAYLAND = "1";
     EDITOR = "nvim";
     VISUAL = "nvim";
+    # onnxruntime-node's postinstall downloads CUDA EP binaries (404 for 1.21.0 on an
+    # AMD box) and the failure rolls back the whole package, breaking omp's fastembed
+    # memory embeddings. The CPU runtime is bundled in the npm package.
+    ONNXRUNTIME_NODE_INSTALL_CUDA = "skip";
   };
 
   environment.systemPackages = with pkgs; [
