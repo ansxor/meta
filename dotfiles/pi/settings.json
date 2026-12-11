@@ -4,5 +4,10 @@
   "defaultThinkingLevel": "high",
   "hideThinkingBlock": false,
   "theme": "light",
-  "selfUpdateCommand": ["mise", "upgrade", "pi"]
+  "selfUpdateCommand": [
+    "mise",
+    "upgrade",
+    "pi"
+  ],
+  "lastChangelogVersion": "1.7.0"
 }
