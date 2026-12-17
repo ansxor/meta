@@ -81,6 +81,32 @@ Enable it under **Settings → Providers → External CLI → Claude Code**.
 CrystalHeart uses GNOME by default in GDM. The KDE Plasma session is disabled;
 standalone KDE applications and GSConnect remain available.
 
+Choose **Agent Night** in GDM for a quiet local terminal. Super+Enter opens
+another terminal, Super+L locks, and Super+Shift+E logs out. After two minutes
+it locks, then powers down the monitors. OpenRGB saves the current lighting
+as `agent-night-restore`, sets devices to black and reloads the profile on
+logout. Cooling stays automatic; the agent service gets up to three CPUs.
+Only the Agent Night login switches the CPU to powersave with a power-saving
+energy preference and disables boost. Logging out restores performance and
+boost, even if the T3 server keeps running. Starting T3 from GNOME leaves
+the gaming power settings alone.
+
+Agent Night starts T3 Code and Tern on the same private 1600×900 X11 desktop
+with a shared three-CPU budget. From GNOME, run `systemctl --user start
+agent-desktop`. Both listen on the machine's Tailscale IPv4 address. Connect
+your phone to the same tailnet, then:
+
+- **T3 Code** (TCP 3773): run `agent-t3 pair` and scan the QR code.
+- **Tern** (UDP 8376, relay disabled): use **Connect from mobile…** in Tern
+  to pair. The service uses `~/.local/bin/tern` and your existing host keys.
+  Without that executable, only T3 starts.
+
+These run as `answer`, not in a sandbox. Pair only trusted devices. Locking
+or logging out leaves both running. `systemctl --user stop agent-desktop`
+ends both servers and their sessions. The agent desktop blocks idle sleep
+and normal suspend requests while running, including after logout. Stop it
+before suspending. Agent Night itself also prevents idle sleep until logout.
+
 For HDR with Steam Input in GNOME or Plasma Wayland, enable HDR on the display
 that will host the game. Run Proton through nested Gamescope on XWayland: leave
 `PROTON_ENABLE_WAYLAND` unset. The system enables Gamescope's Vulkan WSI layer.

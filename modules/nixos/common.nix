@@ -129,7 +129,7 @@
     enable = true;
     # Merged with the module's default set. hidapi: SteamControllerGyroDSU
     # (hosts/crystalheart/home/programs/user-services.nix). The rest are dlopened by
-    # Tern's GUI (~/Downloads/Tern-*/tern/tern).
+    # Tern's GUI (~/.local/bin/tern).
     libraries = with pkgs; [
       hidapi
       libGL

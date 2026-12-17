@@ -14,7 +14,6 @@
     };
 
     interactiveShellInit = ''
-      set -gx OLLAMA_FLASH_ATTENTION 1
       set -gx fish_greeting ""
     '';
 

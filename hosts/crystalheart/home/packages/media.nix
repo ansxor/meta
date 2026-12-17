@@ -10,6 +10,8 @@ let
 in
 {
   home.packages = [
+    inputs.sonora.packages.${pkgs.stdenv.hostPlatform.system}.default
+
     # Not in nixpkgs; local package of the upstream release (pkgs/hushmic).
     (pkgs.callPackage ../../../../pkgs/hushmic/package.nix { })
 

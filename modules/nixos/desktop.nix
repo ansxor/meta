@@ -4,7 +4,65 @@
   ...
 }:
 
+let
+  terminal = "${pkgs.foot}/bin/foot --config=/dev/null ${pkgs.fish}/bin/fish";
+  # The session's logind idle inhibitor must not suppress local lock timeouts.
+  screenIdle = pkgs.swayidle.override { systemdSupport = false; };
+  lock = "${pkgs.swaylock}/bin/swaylock -f -c 000000";
+  swaymsg = "${pkgs.sway}/bin/swaymsg";
+  nightConfig = pkgs.writeText "agent-night.conf" ''
+    output * bg #000000 solid_color
+    xwayland disable
+    bindsym Mod4+Return exec ${terminal}
+    bindsym Mod4+l exec ${lock}
+    bindsym Mod4+Shift+e exit
+    exec ${terminal}
+    exec ${screenIdle}/bin/swayidle -w \
+      timeout 120 '${lock}' \
+      timeout 130 '${swaymsg} "output * power off"' \
+      resume '${swaymsg} "output * power on"'
+    exec ${pkgs.swayidle}/bin/swayidle -w before-sleep '${lock}'
+  '';
+  nightSession = pkgs.writeShellScript "agent-night" ''
+    power="agent-night-power@$XDG_SESSION_ID.service"
+    systemctl --no-ask-password start "$power"
+    systemctl --user start agent-desktop.service
+    rgb() {
+      timeout 10 ${pkgs.openrgb}/bin/openrgb --client 127.0.0.1:6742 "$@"
+    }
+    restore() {
+      systemctl --no-ask-password stop "$power"
+      if [[ $saved == yes ]]; then
+        rgb --profile agent-night-restore
+      fi
+    }
+    trap restore EXIT
+    saved=no
+    if rgb --save-profile agent-night-restore; then
+      saved=yes
+      rgb --color 000000
+    fi
+    systemd-inhibit --what=idle --why="Agent Night" \
+      ${pkgs.sway}/bin/sway -c ${nightConfig}
+  '';
+in
 {
+  security.pam.services.swaylock = { };
+  services.displayManager.sessionPackages = [
+    (pkgs.writeTextFile {
+      name = "agent-night-session";
+      destination = "/share/wayland-sessions/agent-night.desktop";
+      passthru.providedSessions = [ "agent-night" ];
+      text = ''
+        [Desktop Entry]
+        Name=Agent Night
+        Type=Application
+        Exec=${nightSession}
+        DesktopNames=sway
+      '';
+    })
+  ];
+
   services.xserver.enable = true;
   services.xserver.xkb.layout = "us,ca";
   services.libinput.enable = true;

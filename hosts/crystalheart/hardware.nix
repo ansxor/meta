@@ -112,6 +112,43 @@ in
   powerManagement.cpuFreqGovernor = "performance";
   services.power-profiles-daemon.enable = false;
 
+  systemd.services."agent-night-power@" = {
+    description = "Quiet CPU policy for Agent Night session %i";
+    bindsTo = [ "session-%i.scope" ];
+    after = [ "session-%i.scope" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      WorkingDirectory = "/sys/devices/system/cpu/cpufreq";
+      ExecStopPost = pkgs.writeShellScript "restore-gaming-power" ''
+        status=0
+        for policy in policy*; do
+          echo ${config.powerManagement.cpuFreqGovernor} > "$policy/scaling_governor" || status=1
+        done
+        echo 1 > boost || status=1
+        exit "$status"
+      '';
+    };
+    script = ''
+      echo 0 > boost
+      for policy in policy*; do
+        echo powersave > "$policy/scaling_governor"
+        echo power > "$policy/energy_performance_preference"
+      done
+    '';
+  };
+
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (action.id == "org.freedesktop.systemd1.manage-units" &&
+          subject.user == "answer" && subject.local && subject.active &&
+          action.lookup("unit") == "agent-night-power@" + subject.session + ".service" &&
+          ["start", "stop"].indexOf(action.lookup("verb")) != -1) {
+        return polkit.Result.YES;
+      }
+    });
+  '';
+
   # LACT owns GPU tuning. The values are CoreCtrl's global profile, which is
   # what actually ran on Arch. The file is written by hand,
   # as services.lact would write it, because services.lact.settings renders

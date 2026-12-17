@@ -19,6 +19,7 @@
     antigravity-hub
     (callPackage ../../../../pkgs/ovnfs/package.nix { })
     (callPackage ../../../../pkgs/statechart/package.nix { })
+    (callPackage ../../../../pkgs/qcscrawl/package.nix { })
 
     # Toolchains
     gcc
@@ -116,7 +117,6 @@
 
     # Local AI / ROCm
     llama-cpp-vulkan
-    ollama
     rocmPackages.clr
     rocmPackages.rocm-smi
     rocmPackages.rocminfo

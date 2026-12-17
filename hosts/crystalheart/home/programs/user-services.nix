@@ -38,6 +38,59 @@ let
   ];
   basePath = lib.concatStringsSep ":" (systemPath ++ homePath);
 
+  agentT3 = pkgs.writeShellScriptBin "agent-t3" ''
+    export T3CODE_HOME="$HOME/.local/state/agent-t3"
+    exec ${pkgs.t3code}/bin/t3 "$@"
+  '';
+  tern = "${home}/.local/bin/tern";
+  agentDesktop = pkgs.writeShellScript "agent-desktop" ''
+    set -eu
+    printf '%s\n' "DISPLAY=$DISPLAY" "XAUTHORITY=$XAUTHORITY" \
+      "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" > "$RUNTIME_DIRECTORY/environment"
+    NOTIFY_SOCKET="$READY_SOCKET" ${pkgs.systemd}/bin/systemd-notify --ready
+    unset READY_SOCKET
+    exec ${pkgs.systemd}/bin/systemd-inhibit --what=idle:sleep \
+      --who=agent-desktop --why="Remote agents" ${pkgs.openbox}/bin/openbox
+  '';
+  startDesktop = pkgs.writeShellScript "start-agent-desktop" ''
+    set -eu
+    # Don't let the private bus announce readiness before the display file exists.
+    export READY_SOCKET="$NOTIFY_SOCKET"
+    unset NOTIFY_SOCKET
+    exec ${pkgs.xvfb-run}/bin/xvfb-run -a -s "-screen 0 1600x900x24 -nolisten tcp" \
+      ${pkgs.dbus}/bin/dbus-run-session -- ${agentDesktop}
+  '';
+  agentEnvironment = {
+    Slice = "agents.slice";
+    Environment = [
+      "PATH=${home}/.local/share/mise/shims:${basePath}"
+      "XDG_SESSION_TYPE=x11"
+      "XDG_CURRENT_DESKTOP=Openbox"
+      "TERN_DAEMON_SOCKET=%t/agent-desktop/tern.sock"
+    ];
+    UnsetEnvironment = "WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK GDK_BACKEND QT_QPA_PLATFORM";
+    Restart = "on-failure";
+    RestartSec = 10;
+  };
+  agentServer = name: command: {
+    Unit = {
+      Description = "${name} on the private agent desktop";
+      BindsTo = [ "agent-desktop.service" ];
+      PartOf = [ "agent-desktop.service" ];
+      After = [ "agent-desktop.service" ];
+    };
+    Service = agentEnvironment // {
+      Type = "exec";
+      EnvironmentFile = "%t/agent-desktop/environment";
+      ExecStart = toString (pkgs.writeShellScript name ''
+        set -eu
+        ip=$(${pkgs.tailscale}/bin/tailscale ip -4)
+        test -n "$ip"
+        exec ${command}
+      '');
+    };
+  };
+
   # Menu launches must run as a systemd service named app-gnome-steam@<x>, like
   # the autostart unit below: that name gives xdg-desktop-portal the app id
   # "steam", so the saved RemoteDesktop approval applies. A scope does not
@@ -73,28 +126,42 @@ in
     settings.PrefersNonDefaultGPU = "true";
   };
 
+  home.packages = [ agentT3 ];
+
+  systemd.user.slices.agents.Slice.CPUQuota = "300%";
+
   systemd.user.services = {
-    # ~/Downloads/Tern-*/tern — remote session daemon. The session daemon it
-    # spawns outlives the unit, hence KillMode=process. Not started at login:
-    # start it with `systemctl --user start tern-remote`.
-    tern-remote = {
+    agent-desktop = {
       Unit = {
-        Description = "Tern remote sessions (${user})";
-        Documentation = [ "https://stencil.so" ];
-        ConditionFileIsExecutable = "${home}/Downloads/Tern-0.6.3-linux-x86_64/tern/tern";
-        StartLimitIntervalSec = 60;
-        StartLimitBurst = 10;
+        Description = "Private X11 desktop for remote agents";
+        Wants = [ "agent-t3.service" "tern-remote.service" ];
       };
-      Service = {
-        Type = "exec";
-        ExecStart = "${home}/Downloads/Tern-0.6.3-linux-x86_64/tern/tern remote serve --user --state-dir ${home}/.config/tern";
-        Restart = "on-failure";
-        RestartSec = 2;
-        RestartPreventExitStatus = 2;
-        KillMode = "process";
-        TimeoutStopSec = 10;
+      Service = agentEnvironment // {
+        Type = "notify";
+        NotifyAccess = "all";
+        RuntimeDirectory = "agent-desktop";
+        RuntimeDirectoryMode = "0700";
+        ExecStart = toString startDesktop;
       };
     };
+
+    agent-t3 = lib.recursiveUpdate
+      (agentServer "agent-t3-server" ''${agentT3}/bin/agent-t3 serve --host "$ip" --port 3773'')
+      {
+        # The headless startup banner includes a pairing credential.
+        Service.StandardOutput = "null";
+        Service.SuccessExitStatus = 130;
+      };
+
+    tern-remote = lib.recursiveUpdate
+      (agentServer "tern-remote" ''
+        ${tern} remote serve --user --state-dir ${home}/.config/tern \
+          --listen "$ip:8376" --relay none
+      '')
+      {
+        Unit.ConditionFileIsExecutable = tern;
+        Service.RestartPreventExitStatus = 2;
+      };
 
     # Silent Steam at login. The unit name follows the systemd app naming
     # convention (app-<launcher>-<app id>@<instance>.service), which is how
