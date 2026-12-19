@@ -82,7 +82,7 @@ generate_image:
   enabled: true
 compaction:
   modelThresholds:
-    anthropic/claude-opus-5-5: f300000
+    anthropic/claude-opus-5-5: 300000
 update:
   auto: false
 modelPresets:
@@ -101,7 +101,7 @@ modelPresets:
       plan: anthropic/claude-opus-5-5:xhigh
     defaultThinkingLevel: high
 ovnfs:
-  path: /nix/store/mavgvh0g1kzz329a3cj2yxbhywjvjr5j-user-environment/bin/ovnfs
+  path: /etc/profiles/per-user/answer/bin/ovnfs
 mnemopi:
   autoRetain: false
 prewalk:

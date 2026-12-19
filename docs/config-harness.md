@@ -1,6 +1,10 @@
 # Configuration harness (Pi extension)
 
-`.pi/extensions/config-harness/` is a project-local [Pi](https://pi.dev) extension
+> **Obsolete:** This document describes the removed project-local Pi extension
+> `.pi/extensions/config-harness/`, which no longer exists in this repository.
+> It is kept for historical reference only.
+
+`.pi/extensions/config-harness/` was a project-local [Pi](https://pi.dev) extension
 for long-lived sessions in this repository. Each request starts from live files,
 a compact notes file, and recent diffs instead of replaying the whole transcript.
 
