@@ -4,14 +4,14 @@ theme:
   light: light
 setupVersion: 3
 modelRoles:
-  slow: anthropic/claude-opus-5-5:xhigh
+  slow: openai-codex/gpt-6.3-astra:xhigh
   designer: umans/umans-glm-5.2
-  task: opencode-go/deepseek-v4.1-flash:high
+  task: fireworks/deepseek-v4.1-flash-1214-ultrafast:high
   web: openai-codex/gpt-6-luna
   speech: local/phonon-31m
-  smol: anthropic/claude-haiku-5-5:high
+  smol: opencode-go/muse-ember-1.1:high
   image: openrouter/openai/gpt-image-2.5-sunburst
-  default: anthropic/claude-opus-5-5:medium
+  default: opencode-go/muse-ember-1.1:high
   commit: anthropic/claude-haiku-5-5:low
   plan: anthropic/claude-opus-5-5:xhigh
   advisor: openai-codex/gpt-6.2-sol:low
@@ -64,15 +64,11 @@ composer:
 hideThinkingBlock: true
 retry:
   fallbackChains:
-    web:
-      - google-antigravity/gemini-3.5-flash-lite
-      - openai-codex/gpt-5.6-sol
-      - openai/gpt-6-luna
-      - openai/gpt-5.6-luna
     speech: []
     smol:
       - opencode-go/deepseek-v4.1-flash
     task:
+      - opencode-go/deepseek-v4.1-flash
       - openai-codex/gpt-6.2-sol
 dev:
   autoqaConsent: granted
@@ -81,6 +77,7 @@ tui:
 generate_image:
   enabled: true
 compaction:
+  thresholdTokens: 250000
   modelThresholds:
     anthropic/claude-opus-5-5: 300000
 update:

@@ -14,6 +14,11 @@ in
   home.file = {
     ".omp/agent/config.yml".source = link "${omp}/agent/config.yml";
     ".omp/agent/mcp.json".source = link "${omp}/agent/mcp.json";
+    # Custom models merged into built-in providers (Fireworks Ultra-fast
+    # router). auth: oauth in models.yml makes it use the stored /login
+    # credential (or FIREWORKS_API_KEY env) instead of a pinned literal
+    # key, so no secret lives in models.yml.
+    ".omp/agent/models.yml".source = link "${omp}/agent/models.yml";
 
     # Whole directories, not single files, so anything OMP or you add later
     # (new agents, extensions) lands in the repo without a rebuild.

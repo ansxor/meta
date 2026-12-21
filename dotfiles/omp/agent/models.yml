@@ -1,0 +1,22 @@
+providers:
+  fireworks:
+    baseUrl: https://api.fireworks.ai/inference/v1
+    api: openai-completions
+    auth: oauth
+    models:
+      - id: deepseek-v4.1-flash-1214-ultrafast
+        name: DeepSeek V4.1 Flash 1214 Ultra-fast
+        reasoning: true
+        thinking:
+          mode: effort
+          efforts: [low, high, max]
+        input: [text, image]
+        cost:
+          input: 0.375
+          output: 1.5
+          cacheRead: 0.0075
+          cacheWrite: 0
+        contextWindow: 1048576
+        maxTokens: 131072
+        compat:
+          wireModelIdMode: firepass

@@ -5,3 +5,6 @@ result-*
 
 # Pi project-local extensions and runtime state
 .pi/
+
+# OMP runtime lock files in the symlinked agent dir
+dotfiles/omp/agent/*.lock
