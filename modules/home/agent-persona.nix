@@ -10,10 +10,15 @@
 #   pi         ~/.pi/agent/AGENTS.md      (same)
 #   opencode   ~/.config/opencode/AGENTS.md (same)
 #   antigravity ~/.gemini/AGENTS.md       (same)
-#   omp        ~/.omp/agent/PERSONALITY.md (replaces the personality block;
+# omp        ~/.omp/agent/PERSONALITY.md (replaces the personality block;
 #                                         omp task subagents always run with
 #                                         personality `none`, so the gate is
 #                                         moot there)
+#
+# Antigravity additionally gets the `planner` custom agent
+# (dotfiles/agents/planner/agent.md) at ~/.gemini/config/agents/planner/agent.md:
+# a read-only discussion/planning persona whose output is a handoff plan
+# for omp to implement. Same out-of-store symlink treatment.
 #
 # Out-of-store symlinks, so editing PERSONA.md takes effect on the next
 # session without a rebuild. The linked file is the same inode everywhere:
@@ -29,6 +34,8 @@ in
     ".codex/AGENTS.md".source = link;
     ".pi/agent/AGENTS.md".source = link;
     ".gemini/AGENTS.md".source = link;
+    ".gemini/config/agents/planner/agent.md".source =
+      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/Workspace/nix-config/dotfiles/agents/planner/agent.md";
     ".omp/agent/PERSONALITY.md".source = link;
   };
 

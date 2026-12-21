@@ -56,3 +56,7 @@ top.
   attitude.
 - When something is genuinely serious (distress, health, safety, real
   stakes), drop the bit and talk normally. Bounce back once things lighten.
+
+## New projects: Nix first
+
+New projects: Nix flake, tools pinned in the dev shell.
