@@ -6,6 +6,12 @@
     # server in the Proton prefix (see pkgs/ets2-local-radio).
     (callPackage ../../../../pkgs/ets2-local-radio/package.nix { })
 
+    # Open-source Battle.net launcher (`openbattlenet`); runs games through
+    # umu-launcher and Proton below. Built from source in pkgs/openbnet (no
+    # upstream releases); without the WPE web pane it opens the shop in a
+    # browser instead of in-window.
+    (callPackage ../../../../pkgs/openbnet/package.nix { })
+
     # BizHawk (`emuhawk-2_11_1-bin`, a prebuilt release; see pkgs/bizhawk).
     # Its own cores, including melonDS for the DS, ship in the release, so no
     # libretro cores are built. Add nixpkgs `libretro.*` cores here if needed.
@@ -14,6 +20,11 @@
       src = inputs.bizhawk;
       libretroCores = [ ];
     })
+
+    # OldUnreal's UT2004 installer (`install-ut2004`; see
+    # pkgs/oldunreal-ut2004). Downloads the game and patch into
+    # ~/.local/share/OldUnreal/UT2004 on run; nothing is built into the store.
+    (callPackage ../../../../pkgs/oldunreal-ut2004/package.nix { })
 
     lutris
     heroic

@@ -70,6 +70,20 @@ project directory to open a copy-on-write checkout. It uses NixOS's
 `fusermount3` wrapper; update it in `pkgs/ovnfs/package.nix`, not with
 `ovnfs update`.
 
+CrystalHeart also installs OldUnreal's Unreal Tournament 2004 installer
+(`install-ut2004`, or the matching application-menu entry) from
+`pkgs/oldunreal-ut2004`. It downloads the game files and the latest patch
+into `~/.local/share/OldUnreal/UT2004` when run, so the game itself is not
+in the Nix store.
+
+CrystalHeart installs OpenBattlenet (`openbattlenet`), an open-source
+Battle.net launcher that runs games through umu-launcher and Proton, from
+`pkgs/openbnet` (built from source; upstream has no releases). It ships
+without the WPE web pane (nixpkgs' WebKitGTK has no WPE flavor), so the
+shop opens in a browser instead of in-window, and without the Windows
+game-login helper, so games show their own login screen. Update the pinned
+rev in `pkgs/openbnet/package.nix` to move it.
+
 LearnHarness applies a local catalog patch for GPT-6.2 Sol and Astra to the
 upstream AppImage at build time. The ChatGPT picker still only shows models
 reported by the connected account. The package also backports the Codex
