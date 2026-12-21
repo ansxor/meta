@@ -82,12 +82,14 @@ let
     Service = agentEnvironment // {
       Type = "exec";
       EnvironmentFile = "%t/agent-desktop/environment";
-      ExecStart = toString (pkgs.writeShellScript name ''
-        set -eu
-        ip=$(${pkgs.tailscale}/bin/tailscale ip -4)
-        test -n "$ip"
-        exec ${command}
-      '');
+      ExecStart = toString (
+        pkgs.writeShellScript name ''
+          set -eu
+          ip=$(${pkgs.tailscale}/bin/tailscale ip -4)
+          test -n "$ip"
+          exec ${command}
+        ''
+      );
     };
   };
 
@@ -134,7 +136,10 @@ in
     agent-desktop = {
       Unit = {
         Description = "Private X11 desktop for remote agents";
-        Wants = [ "agent-t3.service" "tern-remote.service" ];
+        Wants = [
+          "agent-t3.service"
+          "tern-remote.service"
+        ];
       };
       Service = agentEnvironment // {
         Type = "notify";
@@ -145,23 +150,25 @@ in
       };
     };
 
-    agent-t3 = lib.recursiveUpdate
-      (agentServer "agent-t3-server" ''${agentT3}/bin/agent-t3 serve --host "$ip" --port 3773'')
-      {
-        # The headless startup banner includes a pairing credential.
-        Service.StandardOutput = "null";
-        Service.SuccessExitStatus = 130;
-      };
+    agent-t3 =
+      lib.recursiveUpdate
+        (agentServer "agent-t3-server" ''${agentT3}/bin/agent-t3 serve --host "$ip" --port 3773'')
+        {
+          # The headless startup banner includes a pairing credential.
+          Service.StandardOutput = "null";
+          Service.SuccessExitStatus = 130;
+        };
 
-    tern-remote = lib.recursiveUpdate
-      (agentServer "tern-remote" ''
-        ${tern} remote serve --user --state-dir ${home}/.config/tern \
-          --listen "$ip:8376" --relay none
-      '')
-      {
-        Unit.ConditionFileIsExecutable = tern;
-        Service.RestartPreventExitStatus = 2;
-      };
+    tern-remote =
+      lib.recursiveUpdate
+        (agentServer "tern-remote" ''
+          ${tern} remote serve --user --state-dir ${home}/.config/tern \
+            --listen "$ip:8376" --relay none
+        '')
+        {
+          Unit.ConditionFileIsExecutable = tern;
+          Service.RestartPreventExitStatus = 2;
+        };
 
     # Silent Steam at login. The unit name follows the systemd app naming
     # convention (app-<launcher>-<app id>@<instance>.service), which is how

@@ -45,7 +45,7 @@ let
   '';
 in
 {
-  # AMD Ryzen 7 5700X3D, AMD RX 7700 XT (Navi 32), MT7922 Wi-Fi, RTL8125 2.5GbE.
+  # AMD Ryzen 7 5700X3D, AMD RX 7800 XT (Navi 32, gfx1101, 16 GiB), MT7922 Wi-Fi, RTL8125 2.5GbE.
   boot.initrd.availableKernelModules = [
     "nvme"
     "xhci_pci"
