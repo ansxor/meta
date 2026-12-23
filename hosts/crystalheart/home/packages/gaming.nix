@@ -26,6 +26,10 @@
     # ~/.local/share/OldUnreal/UT2004 on run; nothing is built into the store.
     (callPackage ../../../../pkgs/oldunreal-ut2004/package.nix { })
 
+    # Dragon Quest X + dqxclarity under umu and Proton-CachyOS (`dqx`; see
+    # pkgs/dqx). The prefix lives on the games drive, outside the backup.
+    (callPackage ../../../../pkgs/dqx/package.nix { prefix = "/mnt/games/dqx"; })
+
     lutris
     heroic
     # JNativeHook in MCSR Fairplay dlopens these X libraries, which are not on
