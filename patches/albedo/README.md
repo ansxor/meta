@@ -51,6 +51,14 @@ corner. Escape cancels. Notes still size themselves and chips resize horizontall
 Alt + left-drag still moves cards, and ordinary right-click keeps its menu. No
 patch dependencies.
 
+## 0006 — Two-page new session dialog
+
+Keep folder selection first, then write the optional message and start without
+stepping through a model list. The header opens the composer's model and effort
+menus separately, offers personas when available and links back to the folder.
+Without a default model, choose one before starting. The choices apply to the
+new session only. No worktree controls or patch dependencies.
+
 ## 0007 — Default persona
 
 Choose a global persona once in **Settings → Personas** (leave workspace scope

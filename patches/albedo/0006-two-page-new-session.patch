@@ -1,0 +1,1392 @@
+diff --git a/web/src/lib/EffortBar.svelte b/web/src/lib/EffortBar.svelte
+index d12e1e1c5..a18aacb4a 100644
+--- a/web/src/lib/EffortBar.svelte
++++ b/web/src/lib/EffortBar.svelte
+@@ -13,6 +13,7 @@
+     efforts,
+     value,
+     onpick,
++    float = true,
+     defaultEffort = null,
+     profileEffort = null,
+     defaultEffortSource = null,
+@@ -21,6 +22,7 @@
+     efforts: string[];
+     value: string | null;
+     onpick: (effort: string) => void;
++    float?: boolean;
+     defaultEffort?: string | null;
+     profileEffort?: string | null;
+     defaultEffortSource?: string | null;
+@@ -88,7 +90,7 @@
+   >
+     {label}
+   </button>
+-  <Menu bind:open {host} label="reasoning level" float>
++  <Menu bind:open {host} label="reasoning level" {float}>
+     {#if value === null}<p class="notice">
+         previous setting · choose a level to change it
+       </p>{/if}
+diff --git a/web/src/lib/ModelChoice.svelte b/web/src/lib/ModelChoice.svelte
+index 1d6382139..4efcc862e 100644
+--- a/web/src/lib/ModelChoice.svelte
++++ b/web/src/lib/ModelChoice.svelte
+@@ -40,6 +40,7 @@
+     effort = $bindable(),
+     cyberAccess = $bindable<string | null>(null),
+     sessionId,
++    initialCatalogue,
+     currentCyberAccess = null,
+     currentProfile = null,
+     currentModel = null,
+@@ -54,6 +55,12 @@
+     effort: string | null;
+     cyberAccess?: string | null;
+     sessionId?: string;
++    /** Creation owns its prospective session's catalogues and has no implicit first row. */
++    initialCatalogue?: {
++      profiles: Profile[];
++      models: Record<string, Model[]>;
++      awaited: string[];
++    };
+     currentCyberAccess?: string | null;
+     /** The session's current provider, sorted first and tagged `current`. */
+     currentProfile?: string | null;
+@@ -75,9 +82,11 @@
+ 
+   const key = untrack(() => sessionId);
+   const { machine } = sessionTarget(key ?? '');
+-  const seededProfiles = peekProfiles(machine);
+-  let all = $state<Profile[]>(seededProfiles?.profiles ?? []);
+-  let byProfile = $state.raw<Record<string, Model[]>>(
++  const seededProfiles = untrack(() =>
++    initialCatalogue ? null : peekProfiles(machine),
++  );
++  let fetched = $state<Profile[]>(seededProfiles?.profiles ?? []);
++  let catalogues = $state.raw<Record<string, Model[]>>(
+     seededProfiles
+       ? Object.fromEntries(
+           seededProfiles.profiles.flatMap((p) => {
+@@ -88,10 +97,13 @@
+         )
+       : {},
+   );
+-  let loading = $state(!seededProfiles);
++  let loading = $state(!seededProfiles && !untrack(() => initialCatalogue));
+   let problem = $state('');
+   /** Profiles whose models are still on their way. */
+-  let awaited = $state.raw<string[]>([]);
++  let pending = $state.raw<string[]>([]);
++  const all = $derived(initialCatalogue?.profiles ?? fetched);
++  const byProfile = $derived(initialCatalogue?.models ?? catalogues);
++  const awaited = $derived(initialCatalogue?.awaited ?? pending);
+   let query = $state('');
+   /** The row under the highlight by name, so models arriving above it do not move it. */
+   let highlightedKey = $state<string | null>(null);
+@@ -100,12 +112,13 @@
+   const pinFirst = untrack(() => currentProfile ?? profile);
+ 
+   onMount(() => {
++    if (initialCatalogue) return;
+     let active = true;
+     profiles(machine)
+       .then((found) => {
+         if (!active) return;
+-        all = found.profiles;
+-        awaited = found.profiles
++        fetched = found.profiles;
++        pending = found.profiles
+           .map((p) => p.id)
+           .filter((id) => !byProfile[id]);
+         const preset =
+@@ -117,8 +130,8 @@
+           { sessionId: key },
+           (id, { items, error }) => {
+             if (!active) return;
+-            awaited = awaited.filter((waiting) => waiting !== id);
+-            if (!error) byProfile = { ...byProfile, [id]: items };
++            pending = pending.filter((waiting) => waiting !== id);
++            if (!error) catalogues = { ...catalogues, [id]: items };
+             else
+               problem = `couldn't verify model access for ${id}: ${error.message}`;
+             if (preset && id === preset.id)
+diff --git a/web/src/lib/NewSession.svelte b/web/src/lib/NewSession.svelte
+index 12d793925..06dceae4c 100644
+--- a/web/src/lib/NewSession.svelte
++++ b/web/src/lib/NewSession.svelte
+@@ -1,5 +1,6 @@
+ <script lang="ts">
+   import { onDestroy, tick, untrack } from 'svelte';
++  import { MediaQuery } from 'svelte/reactivity';
+   import {
+     ApiError,
+     browse,
+@@ -13,6 +14,7 @@
+     recentWorkspaces,
+     sendMessage,
+     uuidv7,
++    type Choice,
+     type Directory,
+     type Model,
+     type Persona,
+@@ -25,11 +27,13 @@
+   import { boards } from './board/boards.svelte';
+   import TermsDialog from './TermsDialog.svelte';
+   import { termsFor } from './runtime/terms.svelte';
+-  import { sessionKey, sessionTarget } from './api/transport';
+-  import { effortTone } from './transcript/context';
++  import { sessionKey } from './api/transport';
++  import ModelChoice from './ModelChoice.svelte';
++  import Menu from './Menu.svelte';
++  import ProviderIcon, { iconFor } from './settings/ProviderIcon.svelte';
+   import EffortBar from './EffortBar.svelte';
+   import Icon from './ui/foundation/Icon.svelte';
+-  import Loading from './ui/parts/Loading.svelte';
++  import Button from './ui/parts/Button.svelte';
+   import InputGroup from './ui/parts/InputGroup.svelte';
+   import Select from './ui/parts/Select.svelte';
+   import Textarea from './ui/parts/Textarea.svelte';
+@@ -44,12 +48,8 @@
+   } from './chat/folderQuery';
+   import { homePath, rank } from './ui/format';
+   import {
+-    effortChoices,
+-    effectiveEffort,
+-    choiceForLevel,
+     modelName,
+     modelNameIndex,
+-    hostPrefix,
+     proxyProfiles,
+     startingEffort,
+   } from './ui/modelEffort';
+@@ -62,10 +62,6 @@
+   import { dismissal, fitted, keepFocus } from './ui/popover';
+   import { sessions } from './sessions/sessions.svelte';
+ 
+-  // Starting a session as three cards, one question each: where, which
+-  // model, what to do. The trail along the top says what was picked and
+-  // leads back to each card; Esc steps back. A dialog on the canvas, the
+-  // whole screen on a phone.
+   let {
+     machine,
+     onmachine,
+@@ -86,26 +82,20 @@
+     complete: string;
+     inside?: boolean;
+   };
+-  type ModelRow = {
+-    key: string;
++  type Selection = {
+     profile: string;
+     model: string;
+-    label: string;
+-    efforts: string[] | null;
+-    defaultEffort: string | null;
+-    defaultEffortSource: string | null;
+-    cyberAccess: null | 'daybreak_blue';
+-    blueReason: string | null;
++    cyberAccess: Choice['cyber_access'];
+   };
+ 
+-  const QUESTIONS = ['where to?', 'which model?', 'what should we do?'];
+-  const USED = 3;
+-
++  const narrow = new MediaQuery('(max-width: 760px)');
++  let modelButton = $state<HTMLButtonElement>();
++  let personaButton = $state<HTMLButtonElement>();
++  let modelOpen = $state(false);
++  let personaOpen = $state(false);
+   let dialog = $state<HTMLDialogElement>();
+-  let step = $state(0);
+   // The trail wraps on a narrow dialog; the steps below give up that height.
+   let headHeight = $state(24);
+-  let stepAtKey = 0;
+ 
+   let recent = $state.raw<RecentWorkspace[]>([]);
+   let hosts = $state.raw<string[]>([]);
+@@ -130,19 +120,12 @@
+ 
+   let all = $state.raw<Profile[]>([]);
+   let fallback = $state<string | null>(null);
+-  type Catalogue = {
+-    items: Model[];
+-    byId: Map<string, Model>;
+-    names: ReturnType<typeof modelNameIndex>;
+-  };
+-  let catalog = $state.raw<Record<string, Catalogue>>({});
++  let catalog = $state.raw<Record<string, Model[]>>({});
+   let profilesLoading = $state(true);
+   /** Profiles whose models are still on their way. */
+   let awaited = $state.raw<string[]>([]);
+   let catalogProblem = $state('');
+-  let filter = $state('');
+-  let highlighted = $state<string | null>(null);
+-  let picked = $state<ModelRow | null>(null);
++  let picked = $state<Selection | null>(null);
+   let effort = $state<string | null>('inherit');
+   let personaRows = $state<Persona[]>([]);
+   let personaId = $state('');
+@@ -154,7 +137,8 @@
+ 
+   let text = $state('');
+   let starting = $state(false);
+-  let choiceLocked = $state(false);
++  let lockedChoice = $state.raw<Choice | null>(null);
++  const choiceLocked = $derived(!!lockedChoice);
+   let problem = $state('');
+   let startDetail = $state('');
+   let made: Session | null = null;
+@@ -179,22 +163,14 @@
+     profiles(machine)
+       .then((found) => {
+         all = found.profiles;
+-        const proxies = proxyProfiles(all);
+-        fallback = found.fallback ?? found.profiles[0]?.id ?? null;
++        fallback = found.fallback;
+         awaited = found.profiles.map((p) => p.id);
+         eachCatalogue(
+           found.profiles,
+           { sessionId: futureSessionId, initial: true },
+           (profile, { items, error }) => {
+             awaited = awaited.filter((id) => id !== profile);
+-            catalog = {
+-              ...catalog,
+-              [profile]: {
+-                items,
+-                byId: new Map(items.map((m) => [m.id, m])),
+-                names: modelNameIndex(items, proxies.has(profile)),
+-              },
+-            };
++            catalog = { ...catalog, [profile]: items };
+             if (error)
+               catalogProblem = `couldn't verify model access for ${profile}: ${error.message}`;
+           },
+@@ -421,6 +397,7 @@
+     if (!row || choiceLocked) return;
+     if (!row.location) return setQuery(row.complete);
+     folder = row.location;
++    picked = null;
+     const generation = ++personaDiscovery;
+     personaLoading = true;
+     personaProblem = '';
+@@ -445,10 +422,6 @@
+       .finally(() => {
+         if (generation === personaDiscovery) personaLoading = false;
+       });
+-    step = 1;
+-    highlighted = picked?.key ?? null;
+-    filter = '';
+-    revealHighlight();
+   }
+ 
+   const moveOf = (event: KeyboardEvent): number | undefined =>
+@@ -485,38 +458,7 @@
+     }
+   }
+ 
+-  // which model
+-
+-  const profileOf = (id: string) => all.find((p) => p.id === id);
+-
+-  function rowOf(profile: string, model: string, blue = false): ModelRow {
+-    const entry = catalog[profile]?.byId.get(model);
+-    return {
+-      key: `${profile}/${model}${blue ? ':daybreak_blue' : ''}`,
+-      profile,
+-      model,
+-      label: modelName(entry ?? { id: model }, catalog[profile]?.names),
+-      efforts: entry ? entry.efforts : null,
+-      defaultEffort: entry?.default_effort ?? null,
+-      defaultEffortSource: entry?.default_effort_source ?? null,
+-      cyberAccess: blue ? 'daybreak_blue' : null,
+-      blueReason:
+-        !blue && entry?.cyber_access?.status === 'unknown'
+-          ? (entry.cyber_access.detail ?? 'Catalog metadata is unavailable')
+-          : null,
+-    };
+-  }
+-
+-  function rowsOf(profile: string, model: string): ModelRow[] {
+-    const entry = catalog[profile]?.byId.get(model);
+-    return [
+-      rowOf(profile, model),
+-      ...(entry?.cyber_access?.status === 'supported'
+-        ? [rowOf(profile, model, true)]
+-        : []),
+-    ];
+-  }
+-
++  // The composer and the creation form share the picker, not its save path.
+   const personaModel = $derived(resolvedPersonaModel(selectedPersonaDetail));
+   const personaBlocked = $derived(
+     isPersonaSelectionBlocked({
+@@ -527,36 +469,14 @@
+     }),
+   );
+ 
+-  // Keep the imported default available when its known profile omits it.
+-  const everyModel = $derived.by(() => {
+-    const rows = all.flatMap((p) =>
+-      catalog[p.id]?.items.length
+-        ? catalog[p.id].items.flatMap((m) => rowsOf(p.id, m.id))
+-        : p.model
+-          ? [rowOf(p.id, p.model)]
+-          : [],
+-    );
+-    if (personaModel) {
+-      const profile = all.find((p) => personaModel.startsWith(`${p.id}/`));
+-      if (profile) {
+-        const model = personaModel.slice(profile.id.length + 1);
+-        if (
+-          !rows.some((row) => row.profile === profile.id && row.model === model)
+-        )
+-          rows.unshift(rowOf(profile.id, model));
+-      }
+-    }
+-    return rows;
+-  });
+-
+   function choosePersona(id: string) {
++    personaOpen = false;
+     const generation = ++personaDiscovery;
+     personaId = id;
+     personaProblem = '';
+     personaResolving = false;
+     selectedPersonaDetail = null;
+     picked = null;
+-    highlighted = null;
+     effort = 'inherit';
+     if (!id || !folder) return;
+     personaResolving = true;
+@@ -565,10 +485,7 @@
+         if (generation !== personaDiscovery || personaId !== id) return;
+         selectedPersonaDetail = value;
+         effort = resolvedPersonaEffort(value);
+-        picked = null;
+-        highlighted = null;
+         personaRows = syncResolvedPersonaRow(personaRows, value);
+-        revealHighlight();
+       })
+       .catch((error) => {
+         if (generation === personaDiscovery)
+@@ -579,172 +496,83 @@
+       });
+   }
+ 
+-  const preset = $derived(fallback ? profileOf(fallback) : undefined);
+-
+-  // The models of the latest sessions, then the default /model set.
+-  const lead = $derived.by(() => {
+-    const keys = new Set<string>();
+-    const rows: ModelRow[] = [];
+-    const add = (
+-      profile: string | null | undefined,
+-      model: string | null | undefined,
+-    ) => {
+-      const key = `${profile}/${model}`;
+-      if (!profile || !model || keys.has(key) || !profileOf(profile)) return;
+-      keys.add(key);
+-      rows.push(...rowsOf(profile, model));
+-    };
+-    for (const session of sessions.all
+-      .filter((item) => sessionTarget(item.id).machine === machine)
+-      .sort((a, b) =>
+-        (b.activity_at ?? '').localeCompare(a.activity_at ?? ''),
+-      )) {
+-      if (rows.length >= USED) break;
+-      add(session.provider_profile, session.model);
+-    }
+-    add(preset?.id, preset?.model);
+-    return rows;
+-  });
+-  const defaultKey = $derived(
+-    (personaModel
+-      ? everyModel.find((row) => `${row.profile}/${row.model}` === personaModel)
+-          ?.key
+-      : null) ?? (preset?.model ? `${preset.id}/${preset.model}` : null),
++  const personaName = $derived(
++    personaRows.find((p) => p.id === personaId)?.name ?? 'no persona',
+   );
+-
+-  const modelRows = $derived(
+-    filter.trim()
+-      ? rank(everyModel, filter, (row) => [
+-          row.label.slice(
+-            hostPrefix(row.model, catalog[row.profile]?.names.proxy ?? false)
+-              .length,
+-          ),
+-          row.model,
+-          row.cyberAccess
+-            ? 'Daybreak Blue'
+-            : row.blueReason
+-              ? 'Daybreak Blue unverified'
+-              : 'Standard',
+-          row.profile,
+-        ])
+-      : [
+-          ...lead,
+-          ...everyModel.filter(
+-            (row) => !lead.some((first) => first.key === row.key),
+-          ),
+-        ],
+-  );
+-  const mhi = $derived(
+-    Math.max(
+-      0,
+-      modelRows.findIndex(
+-        (row) =>
+-          row.key === (highlighted ?? (filter.trim() ? null : defaultKey)),
+-      ),
+-    ),
++  const selected = $derived.by((): Selection | null => {
++    if (picked) return picked;
++    const owner =
++      personaModel && all.find((p) => personaModel.startsWith(`${p.id}/`));
++    if (owner)
++      return {
++        profile: owner.id,
++        model: personaModel.slice(owner.id.length + 1),
++        cyberAccess: null,
++      };
++    const preset = all.find((p) => p.id === fallback);
++    return preset?.model
++      ? { profile: preset.id, model: preset.model, cyberAccess: null }
++      : null;
++  });
++  const provider = $derived(all.find((p) => p.id === selected?.profile));
++  const models = $derived(selected ? (catalog[selected.profile] ?? []) : []);
++  const entry = $derived(models.find((m) => m.id === selected?.model));
++  const names = $derived(
++    modelNameIndex(models, !!provider && proxyProfiles(all).has(provider.id)),
+   );
+-  const current = $derived(modelRows[mhi]);
+-  // A model can be picked before its catalogue lands with its reasoning levels.
+-  const chosen = $derived(
+-    everyModel.find((row) => row.key === picked?.key) ?? picked,
++  const modelLabel = $derived(
++    selected
++      ? modelName(entry ?? { id: selected.model }, names) +
++          (selected.cyberAccess ? ' · Daybreak Blue' : '')
++      : 'choose a model',
+   );
+-  const lockedModel = $derived(
+-    chosen ?? everyModel.find((row) => row.key === defaultKey) ?? modelRows[0],
++  const level = $derived(
++    lockedChoice
++      ? lockedChoice.effort
++      : entry
++        ? startingEffort(
++            effort,
++            entry.efforts,
++            entry.default_effort,
++            entry.default_effort_source,
++            provider?.effort,
++          )
++        : effort,
+   );
+-
+-  const shownEffort = $derived(lockedModel ? effort : null);
+-
+-  function lockModel(row: ModelRow | undefined) {
+-    if (!row || choiceLocked || personaBlocked) return;
+-    picked = row;
+-    highlighted = row.key;
+-    if (row.efforts)
+-      effort = startingEffort(
+-        effort,
+-        row.efforts,
+-        row.defaultEffort,
+-        row.defaultEffortSource,
+-        profileOf(row.profile)?.effort,
+-      );
+-    step = 2;
+-  }
+-
+-  function pickEffort(next: string) {
+-    if (!lockedModel || choiceLocked || personaBlocked) return;
+-    picked = lockedModel;
++  const canStart = $derived(!!selected && !personaBlocked && !starting);
++
++  function pickModel(
++    profile: string,
++    model: string,
++    next: string | null,
++    access: string | null,
++  ) {
++    picked = {
++      profile,
++      model,
++      cyberAccess: access === 'daybreak_blue' ? access : null,
++    };
+     effort = next;
++    modelOpen = false;
+   }
+ 
+-  function modelKey(event: KeyboardEvent) {
+-    if (personaBlocked || choiceLocked) return;
+-    const move = moveOf(event);
+-    const profileEffort = lockedModel
+-      ? profileOf(lockedModel.profile)?.effort
+-      : null;
+-    const modelDefault = lockedModel?.defaultEffort;
+-    const efforts = effortChoices(
+-      lockedModel?.efforts ?? [],
+-      shownEffort,
+-      modelDefault,
+-      profileEffort,
+-    );
+-    if (move) {
+-      event.preventDefault();
+-      if (modelRows.length) {
+-        highlighted =
+-          modelRows[(mhi + move + modelRows.length) % modelRows.length].key;
+-        revealHighlight();
+-      }
+-    } else if (
+-      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+-      !filter &&
+-      efforts.length
+-    ) {
+-      event.preventDefault();
+-      const at = efforts.indexOf(
+-        effectiveEffort(shownEffort, modelDefault, profileEffort) ?? 'inherit',
+-      );
+-      const next =
+-        (at < 0 ? efforts.length - 1 : at) +
+-        (event.key === 'ArrowRight' ? 1 : -1);
+-      effort = choiceForLevel(
+-        efforts[Math.max(0, Math.min(efforts.length - 1, next))],
+-        shownEffort,
+-        modelDefault,
+-        profileEffort,
+-      );
+-    } else if (event.key === 'Enter' && !event.isComposing) {
+-      event.preventDefault();
+-      lockModel(current);
+-    }
+-  }
+-
+-  // the trail and the face
+-
+-  const pickedEffort = $derived(picked ? effort : null);
+-
+-  const FACES: Record<string, string> = {
+-    none: '(－ω－) zz',
+-    low: '(－ω－) zz',
+-    medium: '(・ω・)',
+-    high: '(•̀ω•́ )✧',
+-    xhigh: '(ﾉﾟДﾟ)ﾉ !!',
+-  };
+   const face = $derived.by(() => {
+-    if (step === 2) return text.trim() ? 'φ(・ω・ )' : '(｀・ω・´)ゞ';
+-    if (step === 1) return FACES[effortTone(shownEffort) ?? ''] ?? '(・ω・)?';
++    if (folder) {
++      if (problem || personaProblem) return '(・_・;)';
++      if (!selected) return '(・ω・)?';
++      return text.trim() ? 'φ(・ω・ )' : '(｀・ω・´)ゞ';
++    }
+     if (query && !folderRows.length && listing !== null) return '(・_・;)';
+     if (parsed.kind === 'listing')
+       return splitHost(parsed.dir)[0] ? '( ・ω・)ノ~' : '( •̀ω•́ )ゞ';
+     return query ? '(・ω・ )?' : '( ˘ω˘ )';
+   });
+ 
+-  function goto(card: number) {
+-    if (choiceLocked) return;
+-    step = card;
+-    setQuery('');
+-    filter = '';
+-    highlighted = picked?.key ?? null;
++  function changeFolder() {
++    ++personaDiscovery;
++    folder = null;
++    personaProblem = '';
++    modelOpen = personaOpen = false;
+     revealHighlight();
+   }
+ 
+@@ -755,7 +583,7 @@
+       hostOpen = false;
+       return;
+     }
+-    if (step > 0) step--;
++    if (folder) changeFolder();
+     else if (query) setQuery('');
+     else onclose();
+   }
+@@ -773,27 +601,26 @@
+   }
+ 
+   async function start(warned = false) {
+-    if (!folder || !picked || starting || personaLoading || personaResolving)
+-      return;
+-    if (personaId && !selectedPersonaDetail) return;
+-    const owed = text.trim() && !warned ? terms.owed(picked.profile) : null;
++    if (!folder || !selected || !canStart) return;
++    const owed = text.trim() && !warned ? terms.owed(selected.profile) : null;
+     if (owed) {
+       warning = owed;
+       return;
+     }
+     starting = true;
+-    choiceLocked = true;
++    // Retry the same request even if the catalogue finished loading in between.
++    lockedChoice ??= {
++      provider_profile: selected.profile,
++      model: selected.model,
++      effort: level,
++      cyber_access: selected.cyberAccess,
++    };
+     startDetail = '';
+     problem = '';
+     try {
+       made ??= await createSession(
+         folder,
+-        {
+-          provider_profile: picked.profile,
+-          model: picked.model,
+-          effort: pickedEffort,
+-          cyber_access: picked.cyberAccess,
+-        },
++        lockedChoice,
+         futureSessionId,
+         selectedPersonaDetail
+           ? promptsForPersona(selectedPersonaDetail)
+@@ -816,15 +643,7 @@
+   }
+ 
+   function messageKey(event: KeyboardEvent) {
+-    if (
+-      event.key !== 'Enter' ||
+-      event.shiftKey ||
+-      event.isComposing ||
+-      stepAtKey !== 2 ||
+-      step !== 2
+-    )
+-      return;
+-    if (event.target instanceof HTMLButtonElement) return;
++    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+     event.preventDefault();
+     start();
+   }
+@@ -844,7 +663,7 @@
+   }
+ 
+   $effect(() => {
+-    void [folderRows, modelRows, step];
++    void [folderRows, folder];
+     fade();
+   });
+ 
+@@ -865,18 +684,20 @@
+   fullscreen
+   {onclose}
+   oncancel={back}
+-  onclick={(event) => event.target === dialog && onclose()}
+-  onkeydowncapture={() => (stepAtKey = step)}
+-  onkeydown={messageKey}
++  onclick={(event) => !narrow.current && event.target === dialog && onclose()}
+   aria-label="new session"
+ >
+   {#snippet header()}
+-    <div class="head" bind:clientHeight={headHeight}>
++    <div
++      class="head"
++      class:locked={choiceLocked && !starting}
++      bind:clientHeight={headHeight}
++    >
+       <div class="trail">
+         {#if machine || sessions.mesh.peers.size}
+           <span class="bit machine">
+             <span class="fixed">on</span>
+-            {#if step === 0 && !choiceLocked}
++            {#if !folder}
+               <Select
+                 size="sm"
+                 aria-label="session machine"
+@@ -907,68 +728,138 @@
+               type="button"
+               class="pick"
+               disabled={choiceLocked}
+-              onclick={() => goto(0)}
++              title={typedOf(folder)}
++              onclick={changeFolder}
+             >
+-              <span class="u">
+-                {nameOf(folder)}{folderHost
+-                  ? ` on ${bareHost(folderHost)}`
+-                  : ''}
+-              </span>
++              {nameOf(folder)}{folderHost ? ` on ${bareHost(folderHost)}` : ''}
+             </button>
+           {:else}
+             <span class="now">in …</span>
+           {/if}
+         </span>
+-        {#if step >= 1 || picked}
+-          <span class="bit using">
+-            {#if chosen}
+-              <span class="fixed">using</span>
+-              {@const pickedName = `${chosen.label}${chosen.cyberAccess ? ' · Daybreak Blue' : ''}`}
++        {#if folder && personaRows.length}
++          <span class="bit persona">
++            as
++            <button
++              type="button"
++              class="pick"
++              bind:this={personaButton}
++              aria-label="Choose a persona: {personaName}"
++              aria-haspopup="menu"
++              aria-expanded={personaOpen}
++              title={personaName}
++              disabled={choiceLocked}
++              onclick={() => (personaOpen = !personaOpen)}
++            >
++              {personaName}
++            </button>
++            <Menu
++              bind:open={personaOpen}
++              host={personaButton}
++              label="persona"
++              start
++              float={narrow.current}
++            >
+               <button
+                 type="button"
+-                class="pick"
+-                title={pickedName}
+-                disabled={choiceLocked}
+-                onclick={() => goto(1)}
++                class="item"
++                role="menuitemradio"
++                aria-checked={!personaId}
++                onclick={() => choosePersona('')}
+               >
+-                <span class="u">{pickedName}</span>
++                no persona
+               </button>
+-              <span class="level" inert={choiceLocked}>
+-                <EffortBar
+-                  efforts={chosen.efforts ?? []}
+-                  value={pickedEffort}
+-                  defaultEffort={chosen.defaultEffort}
+-                  defaultEffortSource={chosen.defaultEffortSource}
+-                  profileEffort={profileOf(chosen.profile)?.effort}
+-                  profileName={chosen.profile}
+-                  onpick={pickEffort}
+-                />
+-              </span>
+-              {#if step >= 2}<span class="comma">,</span>{/if}
+-            {:else}
+-              <span class="now">using …</span>
+-            {/if}
+-          </span>
+-        {/if}
+-        {#if step >= 2}
+-          <span class="bit fixed end">
+-            <button type="button" class="start" onclick={() => start()}>
+-              <span class="u">start!</span><kbd>↵</kbd>
+-            </button>
++              {#each personaRows as persona (`${persona.workspace}/${persona.id}`)}
++                <button
++                  type="button"
++                  class="item"
++                  role="menuitemradio"
++                  aria-checked={persona.id === personaId}
++                  title={persona.workspace || 'global'}
++                  onclick={() => choosePersona(persona.id)}
++                >
++                  <span class="name">{persona.name}</span>
++                  <span class="note">
++                    {persona.workspace ? nameOf(persona.workspace) : 'global'}
++                  </span>
++                </button>
++              {/each}
++            </Menu>
+           </span>
+         {/if}
+       </div>
+-      <span class="face" aria-hidden="true">{face}</span>
++      {#if folder}
++        <div
++          class="using"
++          inert={choiceLocked || personaBlocked || profilesLoading}
++        >
++          {#if provider}
++            <ProviderIcon
++              name={iconFor(provider)}
++              label={provider.id}
++              size={14}
++              bare
++            />
++          {/if}
++          <button
++            type="button"
++            class="pick"
++            class:need={!selected}
++            bind:this={modelButton}
++            title={modelLabel}
++            aria-label="Model: {modelLabel}"
++            aria-haspopup="dialog"
++            aria-expanded={modelOpen}
++            onclick={() => (modelOpen = !modelOpen)}
++          >
++            {profilesLoading ? 'loading models…' : modelLabel}
++          </button>
++          <Menu
++            bind:open={modelOpen}
++            host={modelButton}
++            label="model for this session"
++            role="dialog"
++            wide
++            float={narrow.current}
++          >
++            <ModelChoice
++              initialCatalogue={{ profiles: all, models: catalog, awaited }}
++              sessionId={futureSessionId}
++              profile={selected?.profile ?? null}
++              model={selected?.model ?? null}
++              effort={level}
++              cyberAccess={selected?.cyberAccess ?? null}
++              currentProfile={selected?.profile}
++              currentModel={selected?.model}
++              currentCyberAccess={selected?.cyberAccess}
++              autofocus={!narrow.current}
++              showReasoning={false}
++              onpick={pickModel}
++            />
++          </Menu>
++          {#if selected}
++            <span aria-hidden="true">·</span>
++            <EffortBar
++              float={narrow.current}
++              efforts={entry?.efforts ?? []}
++              value={level}
++              defaultEffort={entry?.default_effort}
++              defaultEffortSource={entry?.default_effort_source}
++              profileEffort={provider?.effort}
++              profileName={selected.profile}
++              onpick={(next) => (effort = next)}
++            />
++          {/if}
++        </div>
++      {:else}
++        <span class="face" aria-hidden="true">{face}</span>
++      {/if}
+     </div>
+   {/snippet}
+   <div class="sheet" style:--head="{headHeight}px">
+-    {#snippet question(card: number)}
+-      <span class="q">{QUESTIONS[card]}</span>
+-    {/snippet}
+-
+-    {#if step === 0}
++    {#if !folder}
+       <label class="ask">
+-        {@render question(0)}
++        <span class="q">where to?</span>
+         <span class="field">
+           <span class="ghost" aria-hidden="true">{query}<i>{ghost}</i></span>
+           <input
+@@ -1139,125 +1030,29 @@
+           </p>
+         {/each}
+       </div>
+-    {:else if step === 1}
+-      {#if personaLoading}
+-        <p class="persona-choice" role="status">loading personas…</p>
+-      {:else if personaResolving}
+-        <p class="persona-choice" role="status">loading prompt definition…</p>
+-      {:else if personaRows.length}
+-        <label class="persona-choice">
+-          <span>persona</span>
+-          <Select
+-            size="sm"
+-            value={personaId}
+-            onchange={(event) => choosePersona(event.currentTarget.value)}
+-            aria-label="Choose a persona"
+-            disabled={choiceLocked}
+-          >
+-            <option value="">No persona</option>
+-            {#each personaRows as persona (`${persona.workspace}/${persona.id}`)}
+-              <option value={persona.id}>
+-                {persona.name} · {persona.workspace || 'global'}{persona.model
+-                  ? ` · ${persona.model}`
+-                  : ''}
+-              </option>
+-            {/each}
+-          </Select>
+-        </label>
+-      {/if}
+-      <label class="ask">
+-        {@render question(1)}
+-        <span class="field">
+-          <input
+-            bind:value={filter}
+-            oninput={() => (highlighted = null)}
+-            onkeydown={modelKey}
+-            placeholder="{preset?.model ?? 'a model'}, or another"
+-            spellcheck="false"
+-            autocomplete="off"
+-            {@attach focusOnMount}
+-          />
+-        </span>
+-      </label>
+-      <div class="rows" class:more bind:this={list} onscroll={fade}>
+-        {#if profilesLoading}
+-          <Loading fill>loading models…</Loading>
+-        {:else if !all.length}
+-          {#if !problem}<p class="empty">
+-              {machine
+-                ? `no providers on ${sessions.mesh.label(machine)} yet. connect one there.`
+-                : 'no providers yet. connect one in settings.'}
+-            </p>{/if}
+-        {:else}
+-          {#each modelRows as row, i (row.key)}
+-            <button
+-              type="button"
+-              class="row"
+-              class:hi={i === mhi}
+-              class:selected={picked?.key === row.key}
+-              disabled={personaBlocked || choiceLocked}
+-              class:reason={!!row.blueReason}
+-              title={[
+-                row.model,
+-                row.cyberAccess
+-                  ? 'Daybreak Blue for this account; never silently downgrades.'
+-                  : row.blueReason,
+-              ]
+-                .filter(Boolean)
+-                .join(' · ')}
+-              onpointermove={() => (highlighted = row.key)}
+-              onclick={() => lockModel(row)}
+-            >
+-              <span class="name">
+-                {row.label}{row.cyberAccess ? ' · Daybreak Blue' : ''}
+-              </span>
+-              <span class="note">{row.profile}</span>
+-              {#if row.blueReason}<span class="availability">
+-                  couldn't verify Daybreak Blue access. you can still choose
+-                  Standard. {row.blueReason}
+-                </span>{/if}
+-            </button>
+-          {:else}
+-            {#if !awaited.length}<p class="empty">no models match</p>{/if}
+-          {/each}
+-          {#if awaited.length}
+-            <Loading>loading models from {awaited.join(', ')}…</Loading>
+-          {/if}
+-        {/if}
+-      </div>
+-      <div
+-        class="effort"
+-        class:bare={!lockedModel}
+-        inert={personaBlocked || choiceLocked}
+-      >
+-        {#if lockedModel}
+-          <EffortBar
+-            efforts={lockedModel.efforts ?? []}
+-            value={shownEffort}
+-            defaultEffort={lockedModel.defaultEffort}
+-            defaultEffortSource={lockedModel.defaultEffortSource}
+-            profileEffort={profileOf(lockedModel.profile)?.effort}
+-            profileName={lockedModel.profile}
+-            onpick={pickEffort}
+-          />
+-        {:else if !problem && !catalogProblem}
+-          <span class="none">Choose a model</span>
+-        {/if}
+-      </div>
+     {:else}
+       <label class="ask grow">
+-        {@render question(2)}
++        <span class="q">
++          what should we do?<span class="face" aria-hidden="true">{face}</span>
++        </span>
+         <Textarea
+           class="first-message"
+           bind:value={text}
++          readonly={choiceLocked}
++          onkeydown={messageKey}
+           placeholder="write a first message or leave this empty"
+           {@attach focusOnMount}
+         />
+       </label>
++      {#if personaLoading || personaResolving}
++        <span role="status">
++          {personaLoading ? 'loading personas…' : 'loading prompt definition…'}
++        </span>
++      {/if}
++      {#if catalogProblem}<p class="problem" role="alert">
++          {catalogProblem}
++        </p>{/if}
+     {/if}
+-    {#if step === 1 && catalogProblem}<p class="problem" role="alert">
+-        {catalogProblem}
+-      </p>{/if}
+     {#if problem}<p class="problem" role="alert">
+         {problem}{#if startDetail}<br />{startDetail}{/if}
+       </p>{/if}
+@@ -1265,8 +1060,22 @@
+         {personaProblem}
+       </p>{/if}
+ 
++    {#if folder}
++      <div class="actions">
++        <Button
++          variant="primary"
++          size={narrow.current ? 'lg' : 'md'}
++          disabled={!canStart}
++          onclick={() => start()}
++        >
++          {choiceLocked && !starting
++            ? 'retry'
++            : 'start'}{#if !narrow.current}<kbd aria-hidden="true">↵</kbd>{/if}
++        </Button>
++      </div>
++    {/if}
+     {#if starting}
+-      <div class="done">
++      <div class="done" role="status">
+         <b aria-hidden="true">ヽ(・∀・)ノ</b>
+         <span>starting in {nameOf(folder ?? '')}…</span>
+       </div>
+@@ -1296,15 +1105,19 @@
+     height: min(calc(424px - var(--head)), calc(100dvh - 104px - var(--head)));
+     font-size: calc(var(--type-lg) * var(--ui-scale));
+   }
+-  /* One line of 24 on a wide dialog; on a narrow one the trail wraps and the face keeps the end of
+-     its first line. */
+   .head {
+     display: flex;
+-    align-items: flex-start;
+-    gap: var(--space-5);
++    align-items: center;
++    flex-wrap: wrap;
++    gap: var(--space-2) var(--space-6);
+     min-width: 0;
+     min-height: var(--h-sm);
+-    padding-block: 2px;
++    color: var(--muted);
++    font-size: calc(var(--type-md) * var(--ui-scale));
++    line-height: 20px;
++  }
++  .head.locked {
++    opacity: 0.55;
+   }
+   .face {
+     flex: none;
+@@ -1316,26 +1129,40 @@
+     white-space: nowrap;
+   }
+ 
+-  .trail {
++  .trail,
++  .bit,
++  .using {
+     display: flex;
+-    flex: 1;
+-    flex-wrap: wrap;
+-    align-items: baseline;
+-    column-gap: 0.28em;
++    align-items: center;
++    gap: 5px;
+     min-width: 0;
+-    color: var(--muted);
+-    font-size: calc(var(--type-md) * var(--ui-scale));
+-    line-height: 20px;
+-    white-space: nowrap;
++  }
++  .trail {
++    flex: 1 1 7em;
++    flex-wrap: wrap;
+   }
+   .bit {
+-    display: flex;
+-    align-items: baseline;
+-    gap: 0.28em;
+-    min-width: 0;
+-    overflow: hidden;
+     animation: arrive 0.3s ease;
+   }
++  .using,
++  .persona {
++    position: relative;
++  }
++  .using {
++    margin-left: auto;
++    max-width: 100%;
++    --selector-height: 304px;
++  }
++  .using :global(.menu-pane.wide:not(.float)) {
++    width: 340px;
++  }
++  .persona :global(.menu-pane:not(.float)) {
++    width: 200px;
++    --menu-edge: 1.4em;
++  }
++  .using :global(.reasoning) {
++    flex: none;
++  }
+   .machine {
+     max-width: 100%;
+     padding: var(--space-1);
+@@ -1355,83 +1182,45 @@
+   .now {
+     color: var(--accent);
+   }
+-  .trail button {
+-    min-width: 0;
+-    margin: 0;
+-    padding: 0 1px;
+-    color: var(--text);
+-    font: inherit;
+-    background: none;
+-    border: 0;
+-    cursor: pointer;
+-  }
+-  /* The reasoning word reads as one of the trail's words. */
++  .pick,
+   .using :global(.word) {
++    min-width: 0;
+     height: auto;
+     min-height: 0;
+-    padding: 0 var(--space-2);
+-    color: var(--text);
+-  }
+-  .pick {
+-    display: inline-flex;
+-    align-items: baseline;
++    padding: 0 1px 1px;
+     overflow: hidden;
+-  }
+-  .where {
+-    flex-shrink: 0;
+-    max-width: 40%;
+-  }
+-  /* The model's name gives way first, as a whole word with its full name in the title; the level
+-     word never clips. */
+-  .using {
+-    max-width: 100%;
+-  }
+-  .level {
+-    flex: none;
+-  }
+-  /* Against the level word's ink: back over the bit's gap and the word's own inset. */
+-  .comma {
+-    flex: none;
+-    margin-inline-start: calc(-0.28em - var(--space-2));
+-  }
+-  .u {
+-    min-width: 0;
+-    overflow: hidden;
+-    padding-bottom: 1px;
++    color: var(--muted);
++    font: inherit;
++    white-space: nowrap;
+     text-overflow: ellipsis;
+     background: linear-gradient(
+-        color-mix(in oklab, currentColor 28%, transparent),
+-        color-mix(in oklab, currentColor 28%, transparent)
++        color-mix(in oklab, currentColor 28%, transparent) 0 0
+       )
+       0 100% / 100% 1.5px no-repeat;
++    border: 0;
++    border-radius: 0;
++    cursor: pointer;
+   }
+-  .trail button:hover .u {
+-    background-image: linear-gradient(
+-      color-mix(in oklab, currentColor 60%, transparent),
+-      color-mix(in oklab, currentColor 60%, transparent)
+-    );
++  .trail .pick,
++  .pick:hover,
++  .pick[aria-expanded='true'],
++  .using :global(.word:is(:hover, [aria-expanded='true'])) {
++    color: var(--text);
+   }
+-  /* Quiet until hovered, so it hangs by its padding: on a line of its own its ink starts with the
+-     trail's, and after 'High,' the gap is the trail's .28em. */
+-  .trail .start {
+-    display: inline-flex;
+-    margin-inline-start: -4px;
+-    padding: 1px 4px;
++  .pick.need {
+     color: var(--accent);
+-    font-weight: var(--weight-strong);
+-    border-radius: var(--r-sm);
+-    transition: background-color var(--dur-quick) ease;
+-  }
+-  .trail .start:hover {
+-    background: var(--accent-soft);
+   }
+-  .trail button:focus-visible {
++  .pick:focus-visible {
+     outline: var(--ring);
+     outline-offset: 1px;
+   }
+-  kbd {
+-    align-self: center;
+-    margin-left: var(--space-3);
++  .actions {
++    display: flex;
++    justify-content: flex-end;
++    margin: 12px 0 var(--space-4);
++  }
++  .sheet:has(.done) > :not(.done) {
++    visibility: hidden;
+   }
+ 
+   /* The question as a heading, and the field under it holding what you type. */
+@@ -1442,29 +1231,19 @@
+     margin-bottom: 8px;
+   }
+   .ask.grow {
++    margin-bottom: 0;
+     flex: 1;
+     min-height: 0;
+   }
+   .q {
++    display: flex;
++    align-items: center;
+     margin: 2px 0 10px;
+     color: var(--text);
+     font-size: calc(var(--type-xl) * var(--ui-scale));
+     font-weight: var(--weight-strong);
+   }
+ 
+-  .persona-choice {
+-    display: flex;
+-    align-items: center;
+-    gap: 8px;
+-    margin: -4px 0 8px;
+-    color: var(--muted);
+-    font-size: calc(var(--type-sm) * var(--ui-scale));
+-    font-weight: var(--weight-medium);
+-  }
+-  .persona-choice :global(.select) {
+-    width: auto;
+-    max-width: 100%;
+-  }
+   /* The artifact's input at the large height: what you type here is the question's answer. */
+   .field {
+     position: relative;
+@@ -1668,22 +1447,7 @@
+     height: var(--h-md);
+     border-radius: var(--r-md);
+   }
+-  .row.reason {
+-    height: auto;
+-    min-height: var(--h-md);
+-    flex-wrap: wrap;
+-    padding-block: 6px;
+-  }
+-  .availability {
+-    flex-basis: 100%;
+-    color: var(--muted);
+-    font-size: calc(var(--type-xs) * var(--ui-scale));
+-    line-height: 1.4;
+-    white-space: normal;
+-  }
+-
+-  .pickrow,
+-  button.row {
++  .pickrow {
+     display: flex;
+     align-items: center;
+     gap: var(--space-5);
+@@ -1697,16 +1461,11 @@
+     border-radius: var(--r-md);
+     cursor: pointer;
+   }
+-  .pickrow:focus-visible,
+-  button.row:focus-visible {
++  .pickrow:focus-visible {
+     outline: var(--ring);
+     outline-offset: -2px;
+   }
+ 
+-  button.row {
+-    width: 100%;
+-  }
+-
+   .pickrow {
+     flex: 1;
+     height: 100%;
+@@ -1774,13 +1533,6 @@
+   .row.hi {
+     background: var(--hover);
+   }
+-  button.row {
+-    position: relative;
+-  }
+-  button.row.selected {
+-    color: var(--accent);
+-    background: var(--accent-soft);
+-  }
+   .name {
+     min-width: 0;
+     overflow: hidden;
+@@ -1821,32 +1573,10 @@
+     font-size: calc(var(--type-md) * var(--ui-scale));
+   }
+   .sheet > .problem {
+-    position: absolute;
+-    right: var(--space-5);
+-    bottom: var(--space-4);
+-    left: var(--space-5);
+-    overflow: hidden;
+-    white-space: nowrap;
+-    text-overflow: ellipsis;
+-  }
+-
+-  .effort {
+-    display: flex;
+-    flex: none;
+-    margin-top: var(--space-3);
+-    padding: var(--space-1);
+-    background: var(--field);
+-    border-radius: var(--r-md);
+-  }
+-  .effort.bare {
+-    background: none;
+-  }
+-  .none {
+-    flex: 1;
+-    padding: var(--space-2);
+-    color: var(--muted);
+-    font-size: calc(var(--type-xs) * var(--ui-scale));
+-    text-align: center;
++    margin-top: var(--space-5);
++    max-height: 25%;
++    overflow-y: auto;
++    overflow-wrap: anywhere;
+   }
+ 
+   .done {
+@@ -1868,6 +1598,24 @@
+ 
+   /* The phone's dialog is the whole screen. */
+   @media (max-width: 760px) {
++    .head {
++      font-size: calc(var(--type-lg) * var(--ui-scale));
++    }
++    .head :global(.menu-pane.float) {
++      max-height: calc(100dvh - 24px);
++      overflow-y: auto;
++    }
++    /* Catch taps outside a top-layer sheet before they reach the form. */
++    .head:has(:global(.menu-pane.float))::after {
++      content: '';
++      position: fixed;
++      inset: 0;
++      z-index: var(--z-pane);
++      background: var(--scrim);
++    }
++    .using :global(.row) {
++      min-height: 48px;
++    }
+     .sheet {
+       height: calc(100dvh - 56px - var(--head));
+     }
