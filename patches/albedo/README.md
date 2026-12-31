@@ -42,3 +42,13 @@ map it to `reasoning.effort = "disabled"` rather than turning reasoning off.
 Replay a clock within the turn and give root tasks a renewable deadline
 (default 24 hours, refreshed after 12). This guides the model, not the runtime.
 Other effort levels and defaults stay unchanged. No patch dependencies.
+
+## 0007 — Default persona
+
+Choose a global persona once in **Settings → Personas** (leave workspace scope
+blank) instead of selecting it every time you start a session. **No persona**
+clears the default. The daemon saves only the ID in `picker.json`; the web and
+terminal new-session pickers preselect its current definition. Pick another or
+none to override it for one session. Missing, archived or project-shadowed IDs
+fall back to no persona. Existing sessions and programmatic agents are unchanged.
+No patch dependencies.
