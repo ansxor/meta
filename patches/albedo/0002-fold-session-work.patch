@@ -1,0 +1,494 @@
+diff --git a/web/scripts/tests/transcript/work.test.mjs b/web/scripts/tests/transcript/work.test.mjs
+new file mode 100644
+index 000000000..c84b971f0
+--- /dev/null
++++ b/web/scripts/tests/transcript/work.test.mjs
+@@ -0,0 +1,41 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  recentSteps,
++  workDuration,
++} from '../../../src/lib/transcript/burst.ts';
++
++const stamp = (ms) => new Date(ms).toISOString();
++const call = (start, end) => ({
++  kind: 'tool',
++  done: true,
++  entry: { tool: { started_at: start }, created_at: end },
++});
++
++test('work spans thinking and overlapping calls without counting time twice', () => {
++  const steps = [
++    { kind: 'thinking', at: 2000, ms: 1500 },
++    call(stamp(3000), stamp(4200)),
++    call(stamp(2500), stamp(5100)),
++  ];
++  assert.equal(workDuration(steps), 4600);
++});
++
++test('untimed and interrupted work never invents an elapsed time', () => {
++  const steps = [
++    call(null, stamp(5000)),
++    call(stamp(5000), stamp(2000)),
++    { ...call(stamp(1000), stamp(3000)), done: false },
++  ];
++  assert.equal(workDuration(steps), null);
++  assert.equal(workDuration([...steps, call(stamp(0), stamp(50))]), 50);
++});
++
++test('the last five steps keep earlier open details in order without duplicates', () => {
++  const steps = Array.from({ length: 8 }, (_, i) => ({ key: String(i) }));
++  const pinned = new Set(['1', '6']);
++  assert.deepEqual(recentSteps(steps, pinned), [steps[1], ...steps.slice(3)]);
++  pinned.clear();
++  assert.deepEqual(recentSteps(steps, pinned), steps.slice(3));
++  assert.deepEqual(recentSteps(steps.slice(0, 5), pinned), steps.slice(0, 5));
++});
+diff --git a/web/src/lib/chat/Chat.svelte b/web/src/lib/chat/Chat.svelte
+index 0be5298a2..4a38cae75 100644
+--- a/web/src/lib/chat/Chat.svelte
++++ b/web/src/lib/chat/Chat.svelte
+@@ -528,10 +528,10 @@
+       : null,
+   );
+   // The end of the thread wears this session's own face while its turn runs,
+-  // unless a collapsed work line already shows it.
++  // unless the work header already shows it.
+   const ownFace = $derived(
+     (running || answering) &&
+-      (!!compaction || !(prefs.collapseTraces && last?.kind === 'work')),
++      (!!compaction || !running || last?.kind !== 'work'),
+   );
+   const compactionElapsed = $derived.by(() => {
+     clock.tick;
+diff --git a/web/src/lib/chat/ToolStep.svelte b/web/src/lib/chat/ToolStep.svelte
+index f4daa6ffa..f222096a3 100644
+--- a/web/src/lib/chat/ToolStep.svelte
++++ b/web/src/lib/chat/ToolStep.svelte
+@@ -6,7 +6,7 @@
+   import type { Trace } from '../transcript/burst';
+   import { traceLink } from '../transcript/tracelink.svelte';
+   import Icon from '../ui/foundation/Icon.svelte';
+-  import { formatElapsed } from '../transcript/moods';
++  import { formatWorkTime } from '../transcript/moods';
+ 
+   // One tool call in a turn's steps: a line naming what ran, opening to the
+   // code and what came back. Full content is fetched on opening.
+@@ -16,6 +16,7 @@
+     trace,
+     workspace = '',
+     done,
++    ondetail,
+     transcript,
+   }: {
+     entry: HistoryEntry;
+@@ -23,6 +24,7 @@
+     trace?: Trace;
+     workspace?: string;
+     done: boolean;
++    ondetail: (open: boolean) => void;
+     transcript: Transcript;
+   } = $props();
+ 
+@@ -77,10 +79,7 @@
+     const from = entry.tool?.started_at;
+     if (!done || !from || !entry.created_at) return '';
+     const ms = Date.parse(entry.created_at) - Date.parse(from);
+-    if (!(ms >= 0)) return '';
+-    if (ms < 100) return '<0.1s';
+-    if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
+-    return formatElapsed(ms);
++    return ms >= 0 ? formatWorkTime(ms) : '';
+   });
+   const actions = $derived.by(() => {
+     if (isPython && trace) {
+@@ -144,6 +143,7 @@
+ 
+   async function toggle() {
+     open = !open;
++    ondetail(open);
+     if (open && !entry.content_complete && !loading) {
+       loading = true;
+       await transcript.expand(entry).finally(() => (loading = false));
+diff --git a/web/src/lib/chat/WorkSteps.svelte b/web/src/lib/chat/WorkSteps.svelte
+index 3c13f5066..246d5e8ef 100644
+--- a/web/src/lib/chat/WorkSteps.svelte
++++ b/web/src/lib/chat/WorkSteps.svelte
+@@ -1,9 +1,16 @@
+ <script lang="ts">
+   import { daemonMedia, mediaUrl } from './media';
+   import { tick, untrack } from 'svelte';
++  import { SvelteSet } from 'svelte/reactivity';
++  import { workIcons } from '../transcript/actions';
+   import type { Session } from '../api';
+   import { pairedTransport } from '../api/transport';
+-  import { summarize, type Step } from '../transcript/burst';
++  import {
++    recentSteps,
++    summarize,
++    workDuration,
++    type Step,
++  } from '../transcript/burst';
+   import {
+     displayedIn,
+     jsonField,
+@@ -24,13 +31,13 @@
+   import ToolStep from './ToolStep.svelte';
+   import ArtifactTab from '../ArtifactTab.svelte';
+   import Icon from '../ui/foundation/Icon.svelte';
+-  import { formatElapsed } from '../transcript/moods';
++  import { formatElapsed, formatWorkTime } from '../transcript/moods';
+   import { traceLink } from '../transcript/tracelink.svelte';
+   import { scrollToShow } from '../sessions/anchors';
+ 
+   // A turn's thinking and tool use between two messages (and its mid-turn prose
+-  // when traces collapse), read as one line of what it did. The run still going
+-  // stays open so it can be watched; collapsed, its line shows the newest step.
++  // when traces collapse). Watch the tail live and fold it on completion unless
++  // the reader chose a view or is inspecting a step.
+   let {
+     block,
+     steps,
+@@ -68,19 +75,26 @@
+   let seenPictures = 0;
+   let followPictures = true;
+   let scrollPictures = false;
+-  // A thought is one line until clicked, which shows it whole and keeps this
+-  // stretch open when a tool call or prose follows.
+-  let whole = $state(new Set<number>());
++  const details = new SvelteSet<string>();
+   const open = $derived(
+-    chosen ?? (!prefs.collapseTraces && (live || whole.size > 0)),
++    chosen ?? (details.size > 0 || (live && !prefs.collapseTraces)),
+   );
+   const keyed = $derived.by(() => {
+     let thoughts = 0;
+-    return steps.map((step) =>
+-      step.kind === 'thinking'
+-        ? { step, key: `thought:${thoughts}`, thought: thoughts++ }
+-        : { step, key: step.key, thought: -1 },
+-    );
++    return steps.map((step) => ({
++      step,
++      key: step.kind === 'thinking' ? `thought:${thoughts++}` : step.key,
++    }));
++  });
++  const visible = $derived(
++    chosen === null ? recentSteps(keyed, details) : keyed,
++  );
++  const hidden = $derived(steps.length - visible.length);
++  const icons = $derived(workIcons(steps));
++  const heading = $derived.by(() => {
++    if (live) return 'Working';
++    const ms = workDuration(steps);
++    return ms === null ? 'Worked' : `Worked for ${formatWorkTime(ms)}`;
+   });
+   const latest = $derived(steps.at(-1));
+   const current = $derived.by(() => {
+@@ -223,10 +237,16 @@
+       strip.scrollLeft = strip.scrollWidth;
+   }
+ 
+-  function toggle(thought: number) {
+-    const next = new Set(whole);
+-    if (!next.delete(thought)) next.add(thought);
+-    whole = next;
++  function detail(key: string, show: boolean) {
++    if (show) details.add(key);
++    else details.delete(key);
++  }
++
++  let header: HTMLButtonElement;
++  function showSteps(show: boolean) {
++    header.dispatchEvent(new Event('hold', { bubbles: true }));
++    if (!show) details.clear();
++    chosen = show;
+   }
+ 
+   // A thought's line: its first line, or while it streams its newest, with
+@@ -265,18 +285,22 @@
+   <div class="head">
+     <button
+       class="line"
+-      onclick={(event) => {
+-        // The chat keeps this header still while the stretch opens or closes.
+-        event.currentTarget.dispatchEvent(new Event('hold', { bubbles: true }));
+-        chosen = !open;
+-      }}
++      bind:this={header}
++      onclick={() => showSteps(!open)}
+       aria-expanded={open}
+       title={live && !open ? current : summary.text}
+     >
+       <Icon name="chevron-right" size={14} class="chev" />
+-      {#if live && prefs.collapseTraces}<LiveFace {session} />{/if}
+-      {#if live && !open}<span class="text">{current}</span>
+-      {:else}<span class="text">{summary.text || 'worked'}</span>{/if}
++      {#if live}<LiveFace {session} />{/if}
++      <span class="text heading">{heading}</span>
++      <span class="glyphs">
++        {#each icons as icon (icon)}<Icon name={icon} size={14} />{/each}
++      </span>
++      <span class="text total">
++        {steps.length}
++        {steps.length === 1 ? 'step' : 'steps'}
++      </span>
++      {#if live && !open}<span class="text current">{current}</span>{/if}
+       {#if summary.failed}<span class="failed">
+           {summary.failed} failed
+         </span>{/if}
+@@ -325,14 +349,26 @@
+   {/each}
+   {#if open}
+     <div class="steps">
+-      {#each keyed as { step, key, thought } (key)}
++      {#if hidden}
++        <button
++          class="line earlier"
++          onclick={() => {
++            header.focus({ preventScroll: true });
++            showSteps(true);
++          }}
++        >
++          <span class="status"><Icon name="chevron-right" /></span>
++          Show {hidden} earlier {hidden === 1 ? 'step' : 'steps'}
++        </button>
++      {/if}
++      {#each visible as { step, key } (key)}
+         {#if step.kind === 'thinking'}
+           {@const streaming = step.key.startsWith('live:')}
+           <div class="step" data-kind="thought" data-entry={step.key}>
+             <button
+               class="line"
+-              aria-expanded={whole.has(thought)}
+-              onclick={() => toggle(thought)}
++              aria-expanded={details.has(key)}
++              onclick={() => detail(key, !details.has(key))}
+             >
+               <span class="status"><Icon name="thought-bubble" /></span>
+               <span class="summary">{gist(step.text, streaming)}</span>
+@@ -340,7 +376,7 @@
+                   {formatElapsed(step.ms)}
+                 </span>{/if}
+             </button>
+-            {#if whole.has(thought)}
++            {#if details.has(key)}
+               <div class="detail">
+                 <Markdown text={step.text} {streaming} />
+               </div>
+@@ -360,6 +396,7 @@
+             trace={step.trace}
+             workspace={session?.workspace ?? ''}
+             done={step.done}
++            ondetail={(show) => detail(key, show)}
+             {transcript}
+           />
+         {:else if step.kind === 'progress'}
+@@ -497,11 +534,28 @@
+     white-space: nowrap;
+     text-overflow: ellipsis;
+   }
++  .heading {
++    color: var(--text);
++    font-weight: var(--weight-medium);
++  }
++  .glyphs {
++    display: flex;
++    align-self: center;
++    gap: var(--space-1);
++    color: var(--accent);
++  }
++  .earlier {
++    align-items: center;
++  }
++  .current {
++    flex: 1;
++  }
+   .failed {
+     flex: none;
+     color: var(--danger);
+   }
+   .head {
++    container-type: inline-size;
+     display: flex;
+     align-items: center;
+     gap: var(--space-1);
+@@ -511,6 +565,20 @@
+     flex: 1;
+     width: auto;
+   }
++  @container (max-width: 380px) {
++    .head .line {
++      gap: var(--space-3);
++    }
++    .total {
++      position: absolute;
++      clip-path: inset(50%);
++    }
++  }
++  @container (max-width: 320px) {
++    .glyphs :global(.icon:nth-child(n + 3)) {
++      display: none;
++    }
++  }
+   .counts {
+     flex: none;
+     margin-inline-end: -6px;
+diff --git a/web/src/lib/settings/BrowserSettings.svelte b/web/src/lib/settings/BrowserSettings.svelte
+index 340965d6b..fd0a49c9e 100644
+--- a/web/src/lib/settings/BrowserSettings.svelte
++++ b/web/src/lib/settings/BrowserSettings.svelte
+@@ -1213,7 +1213,7 @@
+       {@render toggle(
+         'collapseTraces',
+         'collapse traces',
+-        'thinking, reads, edits and the progress of a running turn stay folded into one line. click a line to open it.',
++        'fold commentary and live steps into the Working line instead of showing the last five steps. click the line to open it.',
+       )}
+       {@render toggle(
+         'showHonchoRecall',
+diff --git a/web/src/lib/transcript/actions.ts b/web/src/lib/transcript/actions.ts
+index 39d262de1..101113eea 100644
+--- a/web/src/lib/transcript/actions.ts
++++ b/web/src/lib/transcript/actions.ts
+@@ -1,3 +1,4 @@
++import type { Block } from './transcript.svelte';
+ import type { IconName } from '../ui/foundation/icons';
+ import { namer, oneLine, type Trace } from './burst';
+ 
+@@ -16,7 +17,25 @@ const GLYPH: Record<string, IconName> = {
+ };
+ 
+ export function actionIcon(kind: string): IconName {
+-  return GLYPH[kind] ?? 'code';
++  return Object.hasOwn(GLYPH, kind) ? GLYPH[kind] : 'code';
++}
++
++/** A compact key to the work, using the same glyphs as the individual steps. */
++export function workIcons(steps: Block[]): IconName[] {
++  const icons = new Set<IconName>();
++  for (const step of steps) {
++    if (step.kind === 'thinking') icons.add('thought-bubble');
++    if (step.kind === 'assistant') icons.add('message-square');
++    if (step.kind === 'progress') icons.add(actionIcon(step.name));
++    if (step.kind === 'tool') {
++      const { activities = [], changes = [] } = step.trace ?? {};
++      if (changes.length) icons.add(actionIcon('edit'));
++      for (const { kind } of activities) icons.add(actionIcon(kind));
++      if (!activities.length && !changes.length)
++        icons.add(actionIcon(step.name));
++    }
++  }
++  return [...icons].slice(0, 4);
+ }
+ 
+ type Kind = Trace['activities'][number]['kind'] | 'edit';
+diff --git a/web/src/lib/transcript/burst.ts b/web/src/lib/transcript/burst.ts
+index 2623ab94d..a8c59381a 100644
+--- a/web/src/lib/transcript/burst.ts
++++ b/web/src/lib/transcript/burst.ts
+@@ -7,6 +7,44 @@ import type { components } from '../api.gen';
+ 
+ export type Trace = components['schemas']['ToolTrace'];
+ 
++interface TimedStep {
++  kind: string;
++  at?: number;
++  ms?: number | null;
++  done?: boolean;
++  entry?: components['schemas']['HistoryEntry'];
++}
++
++// Measure the stretch, not the sum of calls that may have run in parallel.
++export function workDuration(steps: TimedStep[]): number | null {
++  let first = Infinity;
++  let last = -Infinity;
++  for (const step of steps) {
++    if (step.kind === 'thinking' && step.at && step.ms != null) {
++      first = Math.min(first, step.at - step.ms);
++      last = Math.max(last, step.at);
++    }
++    if (step.kind !== 'tool' || !step.done || !step.entry) continue;
++    const start = Date.parse(step.entry.tool?.started_at ?? '');
++    const end = Date.parse(step.entry.created_at ?? '');
++    if (!(end >= start)) continue;
++    first = Math.min(first, start);
++    last = Math.max(last, end);
++  }
++  return last >= first ? last - first : null;
++}
++
++// Never roll an open detail out of the live preview as new steps arrive.
++export function recentSteps<T extends { key: string }>(
++  steps: T[],
++  pinned: ReadonlySet<string>,
++): T[] {
++  const start = steps.length - 5;
++  if (start <= 0) return steps;
++  if (!pinned.size) return steps.slice(start);
++  return steps.filter(({ key }, index) => index >= start || pinned.has(key));
++}
++
+ export interface Step {
+   kind: 'thinking' | 'tool';
+   ms?: number | null;
+diff --git a/web/src/lib/transcript/moods.ts b/web/src/lib/transcript/moods.ts
+index 75ed109f1..4bd81e768 100644
+--- a/web/src/lib/transcript/moods.ts
++++ b/web/src/lib/transcript/moods.ts
+@@ -164,6 +164,12 @@ export function outcome(
+   return 'done';
+ }
+ 
++export function formatWorkTime(ms: number): string {
++  if (ms < 100) return '<0.1s';
++  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
++  return formatElapsed(ms);
++}
++
+ export function formatElapsed(ms: number): string {
+   const s = Math.floor(ms / 1000);
+   if (s < 60) return `${s}s`;
+diff --git a/web/src/lib/transcript/transcript.svelte.ts b/web/src/lib/transcript/transcript.svelte.ts
+index 3b04d22d3..2d73f1b08 100644
+--- a/web/src/lib/transcript/transcript.svelte.ts
++++ b/web/src/lib/transcript/transcript.svelte.ts
+@@ -93,7 +93,13 @@ export type Block =
+       /** When the entry was written; a reply still streaming has none. */
+       at?: number;
+     }
+-  | { kind: 'thinking'; key: string; text: string; ms: number | null }
++  | {
++      kind: 'thinking';
++      key: string;
++      text: string;
++      ms: number | null;
++      at?: number;
++    }
+   | {
+       kind: 'tool';
+       key: string;
+@@ -1710,6 +1716,7 @@ export class Transcript {
+               kind: 'thinking',
+               key: entry.id,
+               text,
++              at: at(entry),
+               ms: entry.thinking_duration_ms ?? null,
+             });
+           break;
+@@ -1925,12 +1932,8 @@ export class Transcript {
+ function group(blocks: Block[], collapse: boolean): Group[] {
+   const answers = new Set<string>();
+   if (collapse) {
+-    // A row the daemon labelled final stays out of its work stretch and one
+-    // labelled commentary folds. An unlabelled row (older, or still streaming)
+-    // stays out when it is a turn's last prose: its answer, or what a running
+-    // turn is writing now, until thinking or a tool call follows it. A turn
+-    // that ended with no final row wrote its last words beside its last call,
+-    // so its last prose stays out whatever its label.
++    // Keep final replies and unlabelled prose until work follows it. Fold
++    // commentary unless it was the last prose of a turn with no final reply.
+     let ended = true;
+     let closed = false;
+     let lastWords: string | null = null;
