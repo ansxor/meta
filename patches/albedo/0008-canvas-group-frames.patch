@@ -1,0 +1,990 @@
+diff --git a/robot-docs/web.md b/robot-docs/web.md
+index b04855b33..2233d0cb1 100644
+--- a/robot-docs/web.md
++++ b/robot-docs/web.md
+@@ -1916,6 +1916,21 @@ without fixed row sizing. Use `Menu.svelte` for any new dropdown instead of
+ styling another pane. The fold pane of a control row and the phone's model sheet
+ are not menus.
+
++## Canvas group frames
++
++Shift-click title bars on one canvas, then press Ctrl+G (⌘G on Mac) or choose
++**Group windows** in the canvas controls. No picks creates an empty frame.
++Unlike Alt+G, this leaves the windows free to move. Drag the header to carry
++fully enclosed windows, including notes. Drag an edge or corner to change the
++frame alone. Rename or recolor it from the header, or remove it without closing
++windows. Fit all includes empty frames.
++
++[Board](../web/src/lib/board/board.svelte.ts) stores frames on their canvas, not
++as parents in the layout tree. [Frame geometry](../web/src/lib/tiles/frames.ts)
++uses positions at pickup, so dragging across a window cannot collect it.
++[Canvas](../web/src/lib/Canvas.svelte) previews a drag and commits one undo step
++on release. Escape or a competing layout change cancels the preview.
++
+ ## Scrolling tiles
+
+ ### Columns, focus, and board switching
+diff --git a/web/scripts/tests/board/two-pages.test.mjs b/web/scripts/tests/board/two-pages.test.mjs
+index a0cca38fe..b9aef4f6a 100644
+--- a/web/scripts/tests/board/two-pages.test.mjs
++++ b/web/scripts/tests/board/two-pages.test.mjs
+@@ -52,6 +52,95 @@ const spot = (board, id) => {
+   return { x, y };
+ };
+
++test('frame drags move only fully enclosed windows, as one undo step', async (t) => {
++  const { one, two, on, settle, all } = sameBoard(t);
++  const { changeFrame } = await pages[0].load('/src/lib/tiles/frames.ts');
++  on(0, (board) => {
++    for (const id of ['left', 'right', 'overlap']) board.openSession(id);
++    board.place('session:left', { x: -200, y: 0 });
++    board.place('session:right', { x: 600, y: 100 });
++    board.place('session:overlap', { x: 650, y: 100 });
++    board.togglePick('session:left');
++    board.togglePick('session:right');
++    board.framePicked();
++  });
++  settle();
++  const [frame] = two.root.frames;
++  assert.ok(frame.x < -200 && frame.y < 0);
++  on(1, (board) => {
++    const move = board.dragFrame(board.root, frame, '');
++    board.commitCanvas(board.root, move(200, -100));
++  });
++  settle();
++  assert.deepEqual(spot(one, 'session:left'), { x: 0, y: -100 });
++  assert.deepEqual(spot(one, 'session:right'), { x: 800, y: 0 });
++  assert.deepEqual(spot(one, 'session:overlap'), { x: 650, y: 100 });
++  on(1, (board) => board.undo());
++  settle();
++  assert.deepEqual(one.root.frames, [frame]);
++  assert.deepEqual(spot(one, 'session:left'), { x: -200, y: 0 });
++  on(0, (board) => {
++    const resize = board.dragFrame(board.root, frame, 'nw');
++    board.commitCanvas(board.root, resize(10000, 10000));
++  });
++  settle();
++  const [small] = two.root.frames;
++  assert.equal(small.x + small.width, frame.x + frame.width);
++  assert.equal(small.y + small.height, frame.y + frame.height);
++  assert.ok(small.width > 0 && small.width < frame.width);
++  assert.deepEqual(spot(two, 'session:right'), { x: 600, y: 100 });
++  on(1, (board) =>
++    board.commitCanvas(board.root, changeFrame(board.root, small, null)),
++  );
++  settle();
++  assert.deepEqual(one.root.frames, []);
++  all('session:left', 'session:right', 'session:overlap');
++});
++
++test('a frame from another page keeps a pending local frame', (t) => {
++  const { on, settle, saved } = sameBoard(t);
++  on(0, (board) => {
++    board.openSession('one');
++    board.openSession('two');
++  });
++  settle();
++  on(0, (board) => {
++    board.togglePick('session:one');
++    board.framePicked();
++    board.shared.save();
++  });
++  on(1, (board) => {
++    board.togglePick('session:two');
++    board.framePicked();
++  });
++  hear();
++  settle();
++  assert.equal(saved().root.frames.length, 2);
++});
++
++test('bad or duplicate frames do not take down a canvas', async () => {
++  const { readFrames } = await pages[0].load('/src/lib/tiles/frames.ts');
++  const frame = {
++    id: 'one',
++    name: 'Group',
++    color: 'accent',
++    x: 0,
++    y: 0,
++    width: 300,
++    height: 200,
++  };
++  assert.deepEqual(
++    readFrames([
++      null,
++      { ...frame, x: Infinity },
++      { ...frame, color: 'invalid' },
++      frame,
++      frame,
++    ]),
++    [frame],
++  );
++});
++
+ for (const tiled of [false, true]) {
+   const where = tiled ? 'in the tiles' : 'on a canvas';
+
+diff --git a/web/src/App.svelte b/web/src/App.svelte
+index c2a8655bc..9fccacba0 100644
+--- a/web/src/App.svelte
++++ b/web/src/App.svelte
+@@ -651,6 +651,15 @@
+             run: () => popOutSelected(),
+           },
+         ]),
++    {
++      category: 'canvas',
++      label: 'group windows in a frame',
++      detail:
++        'Shift-click title bars to pick windows, or create an empty frame',
++      hint: shortcut('G'),
++      canvas: true,
++      run: () => boards.board?.framePicked(),
++    },
+     {
+       category: 'canvas',
+       label: 'toggle overview map',
+@@ -1335,6 +1344,20 @@
+     // A key the field acted on is its own.
+     if (typing(event) && (event.defaultPrevented || !boardTakes(event))) return;
+     if (layoutKey(event) || undoKey(event)) return event.preventDefault();
++    if (
++      (event.ctrlKey || event.metaKey) &&
++      !event.altKey &&
++      !event.shiftKey &&
++      event.code === 'KeyG' &&
++      !event.defaultPrevented &&
++      !typing(event) &&
++      !layout.phone &&
++      boards.board?.canvas &&
++      !(event.target as Element)?.closest('.pty-view, .browser-view')
++    ) {
++      if (!event.repeat) boards.board.framePicked();
++      return event.preventDefault();
++    }
+     if (event.metaKey || event.ctrlKey) return;
+     if (event.altKey) {
+       const toward = towardOf(event);
+diff --git a/web/src/lib/Canvas.svelte b/web/src/lib/Canvas.svelte
+index 10fedcf72..15b28ad37 100644
+--- a/web/src/lib/Canvas.svelte
++++ b/web/src/lib/Canvas.svelte
+@@ -1,6 +1,7 @@
+ <script lang="ts">
+   import {
+     MiniMap,
++    ViewportPortal,
+     SvelteFlow,
+     SvelteFlowProvider,
+     type NodeTypes,
+@@ -17,8 +18,16 @@
+   import Dots from './Dots.svelte';
+   import FlowBinder from './FlowBinder.svelte';
+   import SlotNode from './nodes/SlotNode.svelte';
+-  import { canvasOf, type Canvas, type Tile } from './tiles/tree';
++  import {
++    canvasOf,
++    type Canvas,
++    type GroupFrame as Frame,
++    type Tile,
++  } from './tiles/tree';
+   import { pixels, zoomFactor } from './ui/wheel';
++  import { trackResize as trackFrame } from './board/resize-grab';
++  import { changeFrame } from './tiles/frames';
++  import GroupFrame from './tiles/GroupFrame.svelte';
+   import CanvasControls from './tiles/CanvasControls.svelte';
+
+   // One canvas of a board: the whole board, a tile of it, or one sitting on
+@@ -100,6 +109,32 @@
+     board.expanded !== canvas.id && !!canvasOf(board.root, canvas.id),
+   );
+
++  // Preview against the original canvas, then commit one undoable layout step.
++  let preview = $state.raw<Canvas | null>(null);
++  const displayed = $derived(preview ?? canvas);
++  let cancelFrame: (() => void) | null = null;
++  $effect(() => () => cancelFrame?.());
++
++  function grabFrame(event: PointerEvent, frame: Frame, edge: string) {
++    if (event.button || board.resizing || board.lifted) return;
++    const base = board.root;
++    const zoom = drawn.zoom;
++    const sample = board.dragFrame(canvas, frame, edge);
++    cancelFrame = trackFrame(
++      event,
++      event.currentTarget as HTMLElement,
++      () => board.root === base,
++      (dx, dy) => (preview = sample(dx / zoom, dy / zoom)),
++      (apply) => {
++        if (apply && preview) board.commitCanvas(base, preview);
++        preview = null;
++        cancelFrame = null;
++        board.resizing = false;
++      },
++    );
++    if (cancelFrame) board.resizing = true;
++  }
++
+   // The flow keeps the nodes it was given, with what it measured, and hands
+   // back each drag and resize, which goes to the board. A child the board
+   // left as it was keeps its node, so nothing is measured again.
+@@ -110,8 +145,8 @@
+     const previous = new Map(
+       untrack(() => nodes).map((node) => [node.id, node]),
+     );
+-    let changed = previous.size !== canvas.children.length;
+-    const next = canvas.children.map((placed): Slot => {
++    let changed = previous.size !== displayed.children.length;
++    const next = displayed.children.map((placed): Slot => {
+       const id = nodeIdOf(placed);
+       const type =
+         placed.tile.kind === 'leaf'
+@@ -612,7 +647,8 @@
+   <SvelteFlowProvider>
+     <SvelteFlow
+       bind:nodes={
+-        () => nodes, (next) => ((nodes = next), board.arrange(canvas.id, next))
++        () => nodes,
++        (next) => ((nodes = next), !preview && board.arrange(canvas.id, next))
+       }
+       edges={connectors.edges}
+       {nodeTypes}
+@@ -654,13 +690,26 @@
+           maskColor="var(--minimap-mask)"
+         />
+       {/if}
++      <ViewportPortal
++        target="back"
++        class={framed ? `nopan-${canvas.id}` : 'nopan'}
++      >
++        {#each displayed.frames ?? [] as frame (frame.id)}
++          <GroupFrame
++            {frame}
++            ongrab={(event, edge) => grabFrame(event, frame, edge)}
++            onchange={(next) =>
++              board.commitCanvas(board.root, changeFrame(canvas, frame, next))}
++          />
++        {/each}
++      </ViewportPortal>
+       <FlowBinder {board} canvas={canvas.id} />
+     </SvelteFlow>
+   </SvelteFlowProvider>
+   <CanvasControls
+     {board}
+     {canvas}
+-    {shown}
++    shown={shown || board.picked.size > 0}
+     bind:width={mapWidth}
+     onenter={hold}
+     onleave={show}
+diff --git a/web/src/lib/board/board.svelte.ts b/web/src/lib/board/board.svelte.ts
+index a69b57ca0..cfa8bd9e4 100644
+--- a/web/src/lib/board/board.svelte.ts
++++ b/web/src/lib/board/board.svelte.ts
+@@ -15,6 +15,8 @@ import { GLIDE, reflow } from '../tiles/reflow';
+ import { windowTitle } from '../tiles/title';
+ import {
+   canvas as emptyCanvas,
++  frameColors,
++  type GroupFrame,
+   canvasOf,
+   columnRow,
+   empty as emptyRoot,
+@@ -43,6 +45,7 @@ import {
+   type Squeezed,
+   type Tile,
+ } from '../tiles/tree';
++import { frameDrag, wrap } from '../tiles/frames';
+ import { BoardCamera } from './camera.svelte';
+ import {
+   canvasEdges,
+@@ -468,6 +471,71 @@ export class Board {
+     this.#camera.stepZoom(by, canvas);
+   }
+
++  framePicked(canvas = this.canvas) {
++    if (!canvas || this.lifted || this.resizing) return;
++    const frames = canvas.frames ?? [];
++    const box = (child: Placed) =>
++      this.#camera.box(canvas.id, child, this.windows);
++    const picked = canvas.children.filter((child) =>
++      this.picked.has(nodeIdOf(child)),
++    );
++    if (picked.length !== this.picked.size) {
++      this.told = { text: 'Pick top-level windows on one canvas' };
++      return;
++    }
++    const rect = picked.length
++      ? wrap(picked.map(box))
++      : this.#emptyFrame(canvas);
++    if (!rect) return;
++    let n = 1;
++    while (frames.some((frame) => frame.name === `Group ${n}`)) n++;
++    const frame = {
++      ...rect,
++      id: uuidv7(),
++      name: `Group ${n}`,
++      color: frameColors[frames.length % frameColors.length],
++    };
++    this.commitCanvas(this.root, { ...canvas, frames: [...frames, frame] });
++    this.unpick();
++    this.#camera.revealBox(canvas, frame);
++  }
++
++  #emptyFrame(canvas: Canvas) {
++    const pane = paneRect(canvas.id);
++    if (!pane) return null;
++    const { x, y, zoom } = this.shownOf(canvas.id);
++    const width = 420,
++      height = 260;
++    const rect = {
++      x: (pane.width / 2 - x) / zoom - width / 2,
++      y: (pane.height / 2 - y) / zoom - height / 2,
++      width,
++      height,
++    };
++    const occupied = [
++      ...(canvas.frames ?? []),
++      ...canvas.children.map((child) =>
++        this.#camera.box(canvas.id, child, this.windows),
++      ),
++    ];
++    for (const box of occupied.sort((a, b) => a.x - b.x))
++      if (overlaps(box, rect, width, height)) rect.x = box.x + box.width + 48;
++    return rect;
++  }
++
++  dragFrame(canvas: Canvas, frame: GroupFrame, edge: string) {
++    return frameDrag(canvas, frame, edge, (child) =>
++      this.#camera.box(canvas.id, child, this.windows),
++    );
++  }
++
++  commitCanvas(before: Tile, next: Canvas) {
++    this.finishResize(
++      before,
++      update(before, next.id, () => next),
++    );
++  }
++
+   toggleMap(canvas = this.canvas?.id) {
+     if (canvas)
+       this.root = update(this.root, canvas, (tile) =>
+@@ -1350,8 +1418,9 @@ export class Board {
+     this.root = next;
+   }
+
+-  togglePick(id: string) {
+-    if (!this.#isPane(id)) return;
++  togglePick(id: string, forFrame = false) {
++    if (!this.#isPane(id) && !(forFrame && this.windows[id]?.type === 'note'))
++      return;
+     const picked = new Set(this.picked);
+     if (!picked.delete(id)) picked.add(id);
+     this.picked = picked;
+@@ -1381,6 +1450,8 @@ export class Board {
+   }
+
+   makeSection(): string | null {
++    if ([...this.picked].some((id) => this.windows[id]?.type === 'note'))
++      return 'Use a group frame for notes';
+     const result = buildSectionFromPicked({
+       root: this.root,
+       windows: this.windows,
+diff --git a/web/src/lib/board/camera.svelte.ts b/web/src/lib/board/camera.svelte.ts
+index d9ccbda1c..4b5c13512 100644
+--- a/web/src/lib/board/camera.svelte.ts
++++ b/web/src/lib/board/camera.svelte.ts
+@@ -1,3 +1,4 @@
++import { bounds } from '../tiles/frames';
+ import { getViewportForBounds, type Viewport } from '@xyflow/svelte';
+ import {
+   canvasOf,
+@@ -5,6 +6,7 @@ import {
+   VIEW,
+   type Canvas,
+   type Placed,
++  type Rect,
+   type Tile,
+ } from '../tiles/tree';
+ import { paneRect, revealOnViewport, revealTogetherViewport } from './geometry';
+@@ -13,6 +15,7 @@ import {
+   canvases,
+   clamp,
+   holderOf,
++  nodeIdOf,
+   placedBox,
+   stepped,
+   ZOOM,
+@@ -173,18 +176,32 @@ export class BoardCamera {
+     );
+   }
+
++  box(canvas: string, child: Placed, windows: Record<string, Window>): Rect {
++    const rect = placedBox(child, windows);
++    if (child.height === undefined)
++      rect.height =
++        this.#flows.get(canvas)?.getNode(nodeIdOf(child))?.measured?.height ??
++        rect.height;
++    return rect;
++  }
++
+   /** Glides a canvas's view to show every window on it, no closer than 100%. */
+   fit(canvas: string | undefined) {
+     const flow = canvas ? this.#flows.get(canvas) : undefined;
+     const pane = paneRect(canvas);
+     const nodes = flow?.getNodes() ?? [];
+-    if (!canvas || !flow || !pane || !nodes.length) return;
++    if (!canvas || !flow || !pane) return;
++    const tile = find(this.#root(), canvas);
++    const boxes: Rect[] =
++      tile?.kind === 'canvas' ? [...(tile.frames ?? [])] : [];
++    if (nodes.length) boxes.push(flow.getNodesBounds(nodes));
++    if (!boxes.length) return;
+     const scale = this.scaleOf(canvas);
+     // Not flow.fitView: that stays queued until its glide ends, and one cut short fits again on every change after.
+     this.glide(
+       canvas,
+       getViewportForBounds(
+-        flow.getNodesBounds(nodes),
++        bounds(boxes),
+         pane.width,
+         pane.height,
+         ZOOM.min * scale,
+@@ -240,13 +257,13 @@ export class BoardCamera {
+   }
+
+   revealOn(canvas: Canvas, placed: Placed, windows: Record<string, Window>) {
++    this.revealBox(canvas, placedBox(placed, windows));
++  }
++
++  revealBox(canvas: Canvas, box: Rect) {
+     const pane = paneRect(canvas.id);
+     if (!pane || !this.#flows.has(canvas.id)) return;
+-    const next = revealOnViewport(
+-      placedBox(placed, windows),
+-      pane,
+-      this.shownOf(canvas.id),
+-    );
++    const next = revealOnViewport(box, pane, this.shownOf(canvas.id));
+     if (next) this.glide(canvas.id, next, 240);
+   }
+
+diff --git a/web/src/lib/board/storage.ts b/web/src/lib/board/storage.ts
+index 37dc9b67c..18a00d0a1 100644
+--- a/web/src/lib/board/storage.ts
++++ b/web/src/lib/board/storage.ts
+@@ -1,3 +1,4 @@
++import { readFrames } from '../tiles/frames';
+ import type { Viewport } from '@xyflow/svelte';
+ import { pairedTransport } from '../api/transport';
+ import { pairingKey } from '../pairing/pairing-key';
+@@ -104,6 +105,7 @@ function fromCanvas(saved: Record<string, unknown> | null): Saved {
+ /** A tree saved before tiles had names: a group's name was on its place on the canvas, and tabs held windows and named the shown one. */
+ function named(tile: Tile): Tile {
+   if (tile?.kind === 'canvas' && Array.isArray(tile.children)) {
++    tile.frames = readFrames(tile.frames);
+     for (const placed of tile.children as LegacyPlaced[]) {
+       if (placed?.name !== undefined && placed.tile)
+         placed.tile.name ??= placed.name;
+@@ -280,7 +282,21 @@ function joined(
+       windows[id] = own ?? other;
+   }
+   let moved = theirs.root;
+-  for (const canvas of canvases(mine.root))
++  const original = new Map(canvases(base.root).map((c) => [c.id, c.frames]));
++  for (const canvas of canvases(mine.root)) {
++    const before = original.get(canvas.id);
++    if (!equal(before, canvas.frames)) {
++      const was = new Map(before?.map((f) => [f.id, f]));
++      const own = new Map(canvas.frames?.map((f) => [f.id, f]));
++      moved = update(moved, canvas.id, (tile) => {
++        if (tile.kind !== 'canvas') return tile;
++        const frames = new Map(tile.frames?.map((f) => [f.id, f]));
++        for (const id of was.keys()) if (!own.has(id)) frames.delete(id);
++        for (const [id, frame] of own)
++          if (!equal(was.get(id), frame)) frames.set(id, frame);
++        return { ...tile, frames: [...frames.values()] };
++      });
++    }
+     for (const placed of canvas.children) {
+       const { x, y, width, height } = placed;
+       const was = placedNodeOf(base.root, nodeIdOf(placed))?.placed;
+@@ -298,6 +314,7 @@ function joined(
+         ),
+       }));
+     }
++  }
+   const views = canvases(mine.root).map(({ id, viewport }) => [id, viewport]);
+   return {
+     windows,
+diff --git a/web/src/lib/board/wire.ts b/web/src/lib/board/wire.ts
+index cd57a4e5f..c38337daa 100644
+--- a/web/src/lib/board/wire.ts
++++ b/web/src/lib/board/wire.ts
+@@ -1,3 +1,4 @@
++import { readFrames } from '../tiles/frames';
+ import { sessionKey, sessionTarget } from '../api/transport';
+ import {
+   childrenOf,
+@@ -191,7 +192,12 @@ function translate(
+       const children = tile.children
+         .filter(({ tile }) => tile.kind !== 'leaf' || !drafts.has(tile.window))
+         .map((placed) => ({ ...placed, tile: tree(placed.tile, depth + 1) }));
+-      return { ...tile, children, viewport: VIEW };
++      return {
++        ...tile,
++        children,
++        frames: readFrames(tile.frames),
++        viewport: VIEW,
++      };
+     }
+     const children = tile.children.map((child) => tree(child, depth + 1));
+     if (tile.kind === 'tabs') {
+diff --git a/web/src/lib/tiles/BoardView.svelte b/web/src/lib/tiles/BoardView.svelte
+index b3e57768f..f17f51f70 100644
+--- a/web/src/lib/tiles/BoardView.svelte
++++ b/web/src/lib/tiles/BoardView.svelte
+@@ -1,6 +1,11 @@
+ <script lang="ts">
+   import { untrack } from 'svelte';
+-  import { tileElement, type Board, type Float } from '../board/board.svelte';
++  import {
++    canvases,
++    tileElement,
++    type Board,
++    type Float,
++  } from '../board/board.svelte';
+   import { mac, shortcut } from '../ui/keys';
+   import Tethers from '../Tethers.svelte';
+   import TraceTie from '../TraceTie.svelte';
+@@ -40,7 +45,10 @@
+   );
+   const carry = $derived(dock.carry);
+   const tiled = $derived(board.root.kind !== 'canvas');
+-  const empty = $derived(windows(board.root).length === 0);
++  const empty = $derived(
++    windows(board.root).length === 0 &&
++      !canvases(board.root).some((canvas) => canvas.frames?.length),
++  );
+   let alt = $state(false);
+   let viewport = $state<HTMLDivElement>();
+   let sizing = $state.raw<ResizePreview | null>(null);
+@@ -330,6 +338,29 @@
+    */
+   function pick(event: PointerEvent): boolean {
+     if (event.button !== 0) return false;
++    const target = event.target as Element;
++    if (target.closest('[data-frame-picked]')) return true;
++    if (
++      event.shiftKey &&
++      !event.altKey &&
++      !target.closest('button, input, .nodrag')
++    ) {
++      const handle = target.closest(
++        '.window-handle, .note-handle, .section-head',
++      );
++      const node = handle?.closest<HTMLElement>('.svelte-flow__node');
++      if (
++        node?.dataset.id &&
++        node.closest('.canvas') === target.closest('.canvas')
++      ) {
++        event.preventDefault();
++        event.stopPropagation();
++        if (document.activeElement instanceof HTMLElement)
++          document.activeElement.blur();
++        board.togglePick(node.dataset.id, true);
++        return true;
++      }
++    }
+     if (!(mac ? event.metaKey : event.ctrlKey)) {
+       board.unpick();
+       const pane = paneAt(event.target as Element);
+diff --git a/web/src/lib/tiles/CanvasControls.svelte b/web/src/lib/tiles/CanvasControls.svelte
+index 6571b504d..7c4ea0f78 100644
+--- a/web/src/lib/tiles/CanvasControls.svelte
++++ b/web/src/lib/tiles/CanvasControls.svelte
+@@ -1,7 +1,7 @@
+ <script lang="ts">
+   import type { Board } from '../board/board.svelte';
+   import Gesture, { drawn } from '../Gesture.svelte';
+-  import { canvasKeys } from '../ui/keys';
++  import { canvasKeys, shortcut } from '../ui/keys';
+   import Button from '../ui/parts/Button.svelte';
+   import { canvasOf, type Canvas } from './tree';
+
+@@ -99,6 +99,15 @@
+       title="Zoom in (+)"
+       onclick={() => board.stepZoom(1, canvas.id)}
+     />
++    <Button
++      variant="ghost"
++      class="frame"
++      icon="layers"
++      data-frame-picked
++      label="Group windows"
++      title={`Group windows (${shortcut('G')}): Shift-click title bars first, or create an empty frame`}
++      onclick={() => board.framePicked(canvas)}
++    />
+     <Button
+       variant="ghost"
+       class="fit"
+@@ -203,6 +212,11 @@
+   /* A small canvas tile, or one on a canvas zoomed out, keeps its grip,
+      close and zoom level, the level still a reset to 100%: fit and the map
+      go first, then the zoom steps. */
++  @container canvas (max-width: 360px) {
++    .controls > :global(.frame) {
++      display: none;
++    }
++  }
+   @container canvas (max-width: 300px) or (max-height: 200px) {
+     .controls > :global(:is(.fit, .map)) {
+       display: none;
+diff --git a/web/src/lib/tiles/GroupFrame.svelte b/web/src/lib/tiles/GroupFrame.svelte
+new file mode 100644
+index 000000000..dcb29f3e9
+--- /dev/null
++++ b/web/src/lib/tiles/GroupFrame.svelte
+@@ -0,0 +1,176 @@
++<script lang="ts">
++  import { header } from './frames';
++  import Button from '../ui/parts/Button.svelte';
++  import Icon from '../ui/foundation/Icon.svelte';
++  import NameField from './NameField.svelte';
++  import { frameColors, type GroupFrame } from './tree';
++
++  let {
++    frame,
++    ongrab,
++    onchange,
++  }: {
++    frame: GroupFrame;
++    ongrab: (event: PointerEvent, edge: string) => void;
++    onchange: (next: GroupFrame | null) => void;
++  } = $props();
++  let naming = $state(false);
++  const nextColor = $derived(
++    frameColors[(frameColors.indexOf(frame.color) + 1) % frameColors.length],
++  );
++</script>
++
++<div
++  class="frame"
++  style:left="{frame.x}px"
++  style:top="{frame.y}px"
++  style:width="{frame.width}px"
++  style:height="{frame.height}px"
++  style:--tone="var(--{frame.color})"
++>
++  <div
++    class="bar"
++    role="presentation"
++    style:height="{header}px"
++    onpointerdown={(event) => {
++      if (!(event.target as Element).closest('button, input'))
++        ongrab(event, '');
++    }}
++  >
++    <Icon name="grip" />
++    {#if naming}
++      <NameField
++        value={frame.name}
++        placeholder="Group"
++        label="Group name"
++        ondone={(name) => {
++          naming = false;
++          if (name && name !== frame.name) onchange({ ...frame, name });
++        }}
++      />
++    {:else}
++      <span
++        class="title"
++        role="presentation"
++        title="Double-click to rename"
++        ondblclick={() => (naming = true)}
++      >
++        {frame.name}
++      </span>
++      <Button
++        variant="ghost"
++        size="sm"
++        icon="pencil"
++        label="Rename group"
++        title="Rename group"
++        onclick={() => (naming = true)}
++      />
++    {/if}
++    <Button
++      variant="ghost"
++      size="sm"
++      label="Change group color"
++      title="Change group color"
++      onclick={() => onchange({ ...frame, color: nextColor })}
++    >
++      <span class="swatch"></span>
++    </Button>
++    <Button
++      variant="ghost"
++      size="sm"
++      icon="x"
++      label="Remove group frame"
++      title="Remove frame, keep windows"
++      onclick={() => onchange(null)}
++    />
++  </div>
++  {#each ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'] as edge (edge)}
++    <div
++      class="edge {edge}"
++      role="presentation"
++      style:cursor="{edge}-resize"
++      onpointerdown={(event) => ongrab(event, edge)}
++    ></div>
++  {/each}
++</div>
++
++<style>
++  .frame {
++    position: absolute;
++    border-radius: var(--r-xl);
++    background: color-mix(in srgb, var(--tone) 8%, transparent);
++    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tone) 65%, transparent);
++    pointer-events: none;
++  }
++  .bar,
++  .edge {
++    pointer-events: auto;
++    touch-action: none;
++  }
++  .bar {
++    display: flex;
++    gap: var(--space-1);
++    align-items: center;
++    padding: 0 var(--space-2);
++    background: color-mix(in srgb, var(--tone) 16%, var(--surface));
++    border-radius: var(--r-xl) var(--r-xl) 0 0;
++    box-shadow: inset 0 2px var(--tone);
++    color: var(--text);
++    cursor: grab;
++    user-select: none;
++  }
++  .bar:active {
++    cursor: grabbing;
++  }
++  .title {
++    flex: 1;
++    overflow: hidden;
++    white-space: nowrap;
++    text-overflow: ellipsis;
++    font-weight: var(--weight-strong);
++  }
++  .swatch {
++    width: 12px;
++    height: 12px;
++    border-radius: 50%;
++    background: var(--tone);
++  }
++  .edge {
++    position: absolute;
++    inset: -5px;
++  }
++  .n,
++  .ne,
++  .nw {
++    bottom: auto;
++    height: 10px;
++  }
++  .s,
++  .se,
++  .sw {
++    top: auto;
++    height: 10px;
++  }
++  .w,
++  .nw,
++  .sw {
++    right: auto;
++    width: 10px;
++  }
++  .e,
++  .ne,
++  .se {
++    left: auto;
++    width: 10px;
++  }
++  .n,
++  .s {
++    left: 5px;
++    right: 5px;
++  }
++  .w,
++  .e {
++    top: 5px;
++    bottom: 5px;
++  }
++</style>
+diff --git a/web/src/lib/tiles/frames.ts b/web/src/lib/tiles/frames.ts
+new file mode 100644
+index 000000000..b052b6716
+--- /dev/null
++++ b/web/src/lib/tiles/frames.ts
+@@ -0,0 +1,121 @@
++import {
++  frameColors,
++  type Canvas,
++  type GroupFrame,
++  type Placed,
++  type Rect,
++} from './tree';
++
++export const header = 36;
++const pad = 16;
++const minimum = { width: 200, height: 120 };
++
++export function readFrames(value: unknown): GroupFrame[] | undefined {
++  if (!Array.isArray(value)) return;
++  const ids = new Set<string>();
++  return value.filter((frame) => {
++    if (
++      !frame ||
++      typeof frame.id !== 'string' ||
++      ids.has(frame.id) ||
++      typeof frame.name !== 'string' ||
++      !frameColors.includes(frame.color) ||
++      ![frame.x, frame.y, frame.width, frame.height].every(Number.isFinite) ||
++      frame.width < minimum.width ||
++      frame.height < minimum.height
++    )
++      return false;
++    ids.add(frame.id);
++    return true;
++  });
++}
++
++export function bounds(boxes: Rect[]): Rect {
++  const x = Math.min(...boxes.map((box) => box.x));
++  const y = Math.min(...boxes.map((box) => box.y));
++  return {
++    x,
++    y,
++    width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
++    height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
++  };
++}
++
++export function wrap(boxes: Rect[]): Rect {
++  const { x, y, width, height } = bounds(boxes);
++  return {
++    x: x - pad,
++    y: y - pad - header,
++    width: Math.max(minimum.width, width + 2 * pad),
++    height: Math.max(minimum.height, height + 2 * pad + header),
++  };
++}
++
++export function changeFrame(
++  canvas: Canvas,
++  frame: GroupFrame,
++  next: GroupFrame | null,
++): Canvas {
++  return {
++    ...canvas,
++    frames: canvas.frames?.flatMap((f) =>
++      f.id !== frame.id ? [f] : next ? [next] : [],
++    ),
++  };
++}
++
++/** Snapshot full containment at pickup. Crossing another window never picks it up mid-drag. */
++export function frameDrag(
++  canvas: Canvas,
++  frame: GroupFrame,
++  edge: string,
++  box: (child: Placed) => Rect,
++) {
++  const members = new Set(
++    edge
++      ? []
++      : canvas.children.filter((child) => {
++          const rect = box(child);
++          return (
++            rect.x >= frame.x &&
++            rect.y >= frame.y &&
++            rect.x + rect.width <= frame.x + frame.width &&
++            rect.y + rect.height <= frame.y + frame.height
++          );
++        }),
++  );
++  return (dx: number, dy: number): Canvas => {
++    if (!edge)
++      return {
++        ...changeFrame(canvas, frame, {
++          ...frame,
++          x: frame.x + dx,
++          y: frame.y + dy,
++        }),
++        children: canvas.children.map((child) =>
++          members.has(child)
++            ? { ...child, x: child.x + dx, y: child.y + dy }
++            : child,
++        ),
++      };
++    const left = edge.includes('w')
++      ? Math.min(dx, frame.width - minimum.width)
++      : 0;
++    const top = edge.includes('n')
++      ? Math.min(dy, frame.height - minimum.height)
++      : 0;
++    return changeFrame(canvas, frame, {
++      ...frame,
++      x: frame.x + left,
++      y: frame.y + top,
++      width: Math.max(
++        minimum.width,
++        frame.width - left + (edge.includes('e') ? dx : 0),
++      ),
++      height: Math.max(
++        minimum.height,
++        frame.height - top + (edge.includes('s') ? dy : 0),
++      ),
++    });
++  };
++}
+diff --git a/web/src/lib/tiles/tree.ts b/web/src/lib/tiles/tree.ts
+index 9c54ffc9c..a7d336720 100644
+--- a/web/src/lib/tiles/tree.ts
++++ b/web/src/lib/tiles/tree.ts
+@@ -42,6 +42,12 @@ export type Placed = {
+   height?: number;
+   z: number;
+ };
++export const frameColors = ['accent', 'peer', 'success', 'warning'] as const;
++export type GroupFrame = Rect & {
++  id: string;
++  name: string;
++  color: (typeof frameColors)[number];
++};
+ /** `map` is whether its overview map shows. */
+ export type Canvas = {
+   id: string;
+@@ -49,6 +55,7 @@ export type Canvas = {
+   children: Placed[];
+   viewport: Viewport;
+   map?: boolean;
++  frames?: GroupFrame[];
+   name?: string;
+ };
+ export type Tile = Leaf | Split | Tabs | Canvas;
+diff --git a/web/src/lib/ui/keys.ts b/web/src/lib/ui/keys.ts
+index a9c67d8e8..74762e3bb 100644
+--- a/web/src/lib/ui/keys.ts
++++ b/web/src/lib/ui/keys.ts
+@@ -64,6 +64,8 @@ export const canvasKeys: {
+   { keys: ['⇧1'], does: 'fit all' },
+   { keys: ['⇧0'], does: 'zoom to 100%', where: 'pane' },
+   { keys: ['M'], does: 'overview map', where: 'pane' },
++  { keys: ['⇧', 'click'], does: 'pick title bars', where: 'pane' },
++  { keys: [shortcut('G')], does: 'group in a frame', where: 'pane' },
+   { keys: [option('←→↑↓')], does: 'windows', where: 'bar' },
+   { keys: ['S'], does: 'new session', where: 'bar' },
+   { keys: ['T'], does: 'terminal', where: 'bar' },

@@ -62,3 +62,12 @@ terminal new-session pickers preselect its current definition. Pick another or
 none to override it for one session. Missing, archived or project-shadowed IDs
 fall back to no persona. Existing sessions and programmatic agents are unchanged.
 No patch dependencies.
+
+## 0008 — Canvas group frames
+
+Keep related windows together without rearranging them into a tiled section.
+As in Cairn, Shift-click title bars and press Ctrl+G (⌘G on Mac) or use **Group
+windows** in the canvas controls. With no picks this creates an empty frame.
+Drag the header to move fully enclosed windows, resize the edges to change
+membership, and rename, recolor or remove the frame without closing windows.
+Frames are saved with their canvas. Alt+G still makes sections. No patch dependencies.
