@@ -7,12 +7,6 @@ web client, daemon and separately compiled Gleam libraries use the same tree.
 This requires Nix import from derivation. Use `git apply`, not GNU `patch`:
 the terminal patch includes binary files.
 
-## 0001 — Manual diff review
-
-Keep the desk as you left it when a turn changes files. Opening the changes tab
-on every edit interrupted reading and displaced other tabs. Click **review** in
-the turn summary or a changed file to open the diff. No patch dependencies.
-
 ## 0002 — Fold session work
 
 Keep long tool runs from pushing the conversation off screen. Like Tern and
