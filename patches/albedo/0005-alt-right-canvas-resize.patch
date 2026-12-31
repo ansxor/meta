@@ -1,0 +1,321 @@
+diff --git a/robot-docs/web.md b/robot-docs/web.md
+index 99f7f3a70..3061b3838 100644
+--- a/robot-docs/web.md
++++ b/robot-docs/web.md
+@@ -1989,6 +1989,16 @@ the mouse moves into it without revealing its column. Clicking the same tile
+ still reveals it, editors keep typing focus, and moving the view under a
+ stationary pointer does not take selection back from the wheel.
+
++### Resizing canvas cards
++
++[Canvas](../web/src/lib/Canvas.svelte) uses Alt + left-drag to move a card and
++Alt + right-drag to resize it. The outer thirds choose the moving edges at press
++time. The centre grabs the bottom-right corner. Chips keep their automatic
++height, and notes size themselves.
++[The resize calculation](../web/src/lib/tiles/resize.ts) keeps opposite edges
++fixed at minimum size. Escape or lost pointer capture restores the starting
++bounds.
++
+ ### Resizing tiles and splits
+
+ [A Ctrl + right-button grab](../web/src/lib/board/resize-grab.ts) fixes the
+diff --git a/web/scripts/tests/board/canvas-resize.test.mjs b/web/scripts/tests/board/canvas-resize.test.mjs
+new file mode 100644
+index 000000000..5a865a1c8
+--- /dev/null
++++ b/web/scripts/tests/board/canvas-resize.test.mjs
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { resize } from './tiles-fixture.mjs';
++
++const limit = { minWidth: 360, minHeight: 320 };
++const card = { position: { x: -50, y: 60 }, width: 600, height: 400 };
++
++test('a clamped top-left drag keeps the opposite corner fixed', () => {
++  assert.deepEqual(resize.resizeCard(card, { x: -1, y: -1 }, limit, 500, 300), {
++    position: { x: 190, y: 140 },
++    width: 360,
++    height: 320,
++  });
++});
++
++test('a side drag ignores travel along the edge and preserves automatic height', () => {
++  const chip = { ...card, height: undefined };
++  assert.deepEqual(resize.resizeCard(chip, { x: 1, y: 0 }, limit, 70, 200), {
++    ...chip,
++    width: 670,
++  });
++});
+diff --git a/web/src/lib/Canvas.svelte b/web/src/lib/Canvas.svelte
+index 10fedcf72..de87a9c70 100644
+--- a/web/src/lib/Canvas.svelte
++++ b/web/src/lib/Canvas.svelte
+@@ -8,11 +8,14 @@
+   import { untrack } from 'svelte';
+   import {
+     clamp,
++    limits,
+     nodeIdOf,
+     ZOOM,
+     type Board,
+     type SlotNode as Slot,
+   } from './board/board.svelte';
++  import { resizeCursor, resizeEdges, trackResize } from './board/resize-grab';
++  import { resizeCard } from './tiles/resize';
+   import { prefs } from './ui/prefs.svelte';
+   import Dots from './Dots.svelte';
+   import FlowBinder from './FlowBinder.svelte';
+@@ -36,7 +39,7 @@
+   // canvas freely. Holding space drags the canvas from anywhere, over windows
+   // too; the middle button drags it from the empty canvas, and over a card it
+   // stays the browser's middle click; holding alt (option) drags a window by any
+-  // part of it, not only its title bar.
++  // part of it, not only its title bar. Alt with the right button resizes it.
+   let { board, canvas }: { board: Board; canvas: Canvas } = $props();
+
+   // The view bar shows while the view moves and lingers a few seconds after,
+@@ -280,25 +283,63 @@
+     if (event.key === ' ') hand = false;
+   }
+
++  let cancelResize: (() => void) | null = null;
++  let cursor = $state<string>();
++
++  function resize(event: PointerEvent, frame: HTMLElement, node: Slot) {
++    if (!element || board.resizing || !node.width || event.buttons !== 2)
++      return;
++    const { tile } = node.data;
++    const type =
++      tile.kind === 'leaf' ? board.windows[tile.window]?.type : undefined;
++    if (type === 'note') return;
++    const edges = resizeEdges(event, frame.getBoundingClientRect());
++    // Chips fit their contents vertically. A grab in the centre still works.
++    if (node.height === undefined) edges.y = 0;
++    if (!edges.x && !edges.y) {
++      edges.x = 1;
++      if (node.height !== undefined) edges.y = 1;
++    }
++    const start = {
++      position: node.position,
++      width: node.width,
++      height: node.height,
++    };
++    const limit = limits(type);
++    const zoom = drawn.zoom;
++    cancelResize = trackResize(
++      event,
++      element,
++      () => frame.isConnected,
++      (dx, dy) => {
++        const next = resizeCard(start, edges, limit, dx / zoom, dy / zoom);
++        board.arrange(canvas.id, [{ id: node.id, ...next }]);
++      },
++      (apply) => {
++        cancelResize = null;
++        cursor = undefined;
++        board.resizing = false;
++        if (!apply) board.arrange(canvas.id, [{ id: node.id, ...start }]);
++      },
++    );
++    if (!cancelResize) return;
++    board.resizing = true;
++    cursor = resizeCursor(edges);
++  }
++
+   function grab(event: PointerEvent) {
+     if (!here(event.target)) return;
+-    const hit =
+-      event.button === 0
+-        ? (event.target as Element | null)?.closest<HTMLElement>(
+-            '.svelte-flow__node',
+-          )
+-        : null;
++    const hit = (event.target as Element).closest<HTMLElement>(
++      '.svelte-flow__node',
++    );
+     const frame = hit && event.altKey && !hand ? hit : null;
+     const node =
+       frame && nodes.find((candidate) => candidate.id === frame.dataset.id);
++    if (event.button === 2 && frame && node) return resize(event, frame, node);
+     // The middle button over a card belongs to the card (its links, the
+     // browser's autoscroll), so only the empty canvas pans from it.
+-    if (
+-      event.button === 1 &&
+-      (event.target as Element).closest('.svelte-flow__node')
+-    )
+-      return;
+-    if (!(event.button === 1 || (hand && event.button === 0) || node)) return;
++    if (event.button === 1 && hit) return;
++    if (!(event.button === 1 || (event.button === 0 && (hand || node)))) return;
+     // Taken before Svelte Flow or a window sees it, so nothing drags, selects or autoscrolls.
+     event.preventDefault();
+     event.stopPropagation();
+@@ -562,6 +603,7 @@
+     element.addEventListener('wheel', wheel, { passive: false, capture: true });
+     element.addEventListener('pointerdown', grab, { capture: true });
+     return () => {
++      cancelResize?.();
+       for (const type of touchTypes)
+         element?.removeEventListener(type, touch, { capture: true });
+       document.removeEventListener('gesturestart', noPageZoom);
+@@ -584,6 +626,7 @@
+   class:panning={panning !== null}
+   class:carrying={carrying !== null}
+   class:resizing={board.resizing}
++  style:cursor
+   class:quiet={!shown}
+   bind:this={element}
+   data-canvas={canvas.id}
+diff --git a/web/src/lib/board/resize-grab.ts b/web/src/lib/board/resize-grab.ts
+index 9d8fc3273..9b655fade 100644
+--- a/web/src/lib/board/resize-grab.ts
++++ b/web/src/lib/board/resize-grab.ts
+@@ -17,6 +17,19 @@ function third(share: number): -1 | 0 | 1 {
+   return share < 1 / 3 ? -1 : share > 2 / 3 ? 1 : 0;
+ }
+
++export function resizeEdges(event: PointerEvent, box: DOMRect): ResizeEdges {
++  return {
++    x: third((event.clientX - box.left) / box.width),
++    y: third((event.clientY - box.top) / box.height),
++  };
++}
++
++export function resizeCursor({ x, y }: ResizeEdges) {
++  if (!x) return 'ns-resize';
++  if (!y) return 'ew-resize';
++  return x === y ? 'nwse-resize' : 'nesw-resize';
++}
++
+ const unavailable =
+   '.canvas-tile, [inert], [hidden], .menu-pane, [popover], dialog, [role="dialog"]';
+
+@@ -263,14 +276,9 @@ function edgeGrab(
+   if (!slot || !id || !board.hasWindow(id) || !viewport.contains(slot))
+     return null;
+
+-  const startX = event.clientX;
+-  const startY = event.clientY;
+   const box = slot.getBoundingClientRect();
+   if (!box.width || !box.height) return null;
+-  const edges: ResizeEdges = {
+-    x: third((startX - box.left) / box.width),
+-    y: third((startY - box.top) / box.height),
+-  };
++  const edges = resizeEdges(event, box);
+   if (!edges.x && !edges.y) return null;
+   const { width } = layout;
+   if (!(width > 0)) return null;
+@@ -308,18 +316,9 @@ function edgeGrab(
+     },
+   );
+   if (!plan) return null;
+-  const { x, y } = plan.edges;
+-  const cursor = x
+-    ? y
+-      ? x === y
+-        ? 'nwse-resize'
+-        : 'nesw-resize'
+-      : 'ew-resize'
+-    : 'ns-resize';
+-
+   return {
+     base,
+-    cursor,
++    cursor: resizeCursor(plan.edges),
+     capture: handle,
+     select: id,
+     plan: (dx, dy) => {
+diff --git a/web/src/lib/tiles/resize.ts b/web/src/lib/tiles/resize.ts
+index 027d2f17b..466ad0a7d 100644
+--- a/web/src/lib/tiles/resize.ts
++++ b/web/src/lib/tiles/resize.ts
+@@ -22,6 +22,33 @@ export type ResizePreview = {
+   snapY?: number;
+ };
+
++/** Move only the grabbed sides, keeping the opposite sides fixed even at minimum size. */
++export function resizeCard(
++  start: { position: { x: number; y: number }; width: number; height?: number },
++  edges: ResizeEdges,
++  limit: { minWidth: number; minHeight: number },
++  dx: number,
++  dy: number,
++) {
++  const width = edges.x
++    ? Math.max(limit.minWidth, start.width + edges.x * dx)
++    : start.width;
++  const height =
++    edges.y && start.height !== undefined
++      ? Math.max(limit.minHeight, start.height + edges.y * dy)
++      : start.height;
++  return {
++    position: {
++      x: start.position.x + (edges.x < 0 ? start.width - width : 0),
++      y:
++        start.position.y +
++        (edges.y < 0 && height !== undefined ? start.height! - height : 0),
++    },
++    width,
++    height,
++  };
++}
++
+ type EdgePlan = {
+   edges: ResizeEdges;
+   sample: (dx: number, dy: number) => ResizePreview;
+diff --git a/web/src/main.ts b/web/src/main.ts
+index 1a8e7b3db..d97c17d18 100644
+--- a/web/src/main.ts
++++ b/web/src/main.ts
+@@ -25,34 +25,41 @@ if (params.has('input-trace'))
+     );
+   });
+
+-// Reserve Ctrl + secondary click in the app and its popouts. Some platforms
+-// request the menu after release, when Ctrl may already be up.
+-let ctrlRight = false;
++// Reserve Ctrl + secondary click everywhere and Alt + secondary on canvas cards.
++// Some platforms request the menu on release, after the modifier is up.
++let reservedRight = false;
+ window.addEventListener(
+   'pointerdown',
+   (event) => {
+-    ctrlRight = event.button === 2 && event.ctrlKey;
++    const card =
++      event.altKey &&
++      event.target instanceof Element &&
++      event.target
++        .closest('.canvas, .svelte-flow__node')
++        ?.matches('.svelte-flow__node');
++    reservedRight = event.button === 2 && (event.ctrlKey || !!card);
+   },
+   true,
+ );
+ window.addEventListener(
+   'keydown',
+   (event) => {
+-    if (event.key === 'ContextMenu' || event.key === 'F10') ctrlRight = false;
++    if (event.key === 'ContextMenu' || event.key === 'F10')
++      reservedRight = false;
+   },
+   true,
+ );
+ window.addEventListener('blur', () => {
+-  ctrlRight = false;
++  reservedRight = false;
+ });
+ window.addEventListener(
+   'contextmenu',
+   (event) => {
+-    if (event.button === 2 && (event.ctrlKey || ctrlRight)) {
++    if (event.button === 2 && (event.ctrlKey || reservedRight)) {
+       event.preventDefault();
+       event.stopImmediatePropagation();
+     }
+-    ctrlRight = false;
++    reservedRight = false;
+   },
+   true,
+ );

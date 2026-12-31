@@ -43,6 +43,14 @@ Replay a clock within the turn and give root tasks a renewable deadline
 (default 24 hours, refreshed after 12). This guides the model, not the runtime.
 Other effort levels and defaults stay unchanged. No patch dependencies.
 
+## 0005 — Alt + right-drag to resize canvas cards
+
+Resize a card without aiming for its thin handles. Hold Alt and drag with the
+right button from an edge or corner, or from the centre for the bottom-right
+corner. Escape cancels. Notes still size themselves and chips resize horizontally.
+Alt + left-drag still moves cards, and ordinary right-click keeps its menu. No
+patch dependencies.
+
 ## 0007 — Default persona
 
 Choose a global persona once in **Settings → Personas** (leave workspace scope
