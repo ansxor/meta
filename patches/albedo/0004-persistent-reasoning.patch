@@ -1,0 +1,757 @@
+diff --git a/apps/albedo/src/albedo/agent/model_loop/loop.gleam b/apps/albedo/src/albedo/agent/model_loop/loop.gleam
+index d33c50f57..422a550bc 100644
+--- a/apps/albedo/src/albedo/agent/model_loop/loop.gleam
++++ b/apps/albedo/src/albedo/agent/model_loop/loop.gleam
+@@ -76,6 +76,7 @@ pub type Loop {
+   Loop(
+     model: String,
+     effort: Option(types.Effort),
++    clock: Option(model_request.TurnClock),
+     host: runtime.Runtime,
+     /// The session's composition: instructions, tools, and hooks.
+     prepared: runtime.Prepared,
+@@ -255,13 +256,14 @@ fn run_step(
+   let #(state, inputs) = case refreshed {
+     Unchanged -> #(state, inputs)
+     Reloaded(entries) -> #(
+-      Loop(..state, reported: None, window: None, unfolded: None),
++      Loop(..state, reported: None, window: None, unfolded: None, clock: None),
+       entries,
+     )
+     Switched(selected) -> #(
+       Loop(
+         ..state,
+         window: None,
++        clock: None,
+         model: selected.model,
+         effort: selected.effort,
+         profile: selected.profile,
+@@ -536,6 +538,15 @@ fn respond(
+     prepared.observation,
+     prepared.compacted,
+   )
++  let #(clock, request) =
++    model_request.timed(
++      request,
++      prefix,
++      state.clock,
++      runtime.ledger(state.host),
++      state.session,
++    )
++  let state = Loop(..state, clock:)
+   let first =
+     turn_answer(
+       state,
+diff --git a/apps/albedo/src/albedo/agent/model_loop/model_request.gleam b/apps/albedo/src/albedo/agent/model_loop/model_request.gleam
+index 2d4fb8f7d..122eacd21 100644
+--- a/apps/albedo/src/albedo/agent/model_loop/model_request.gleam
++++ b/apps/albedo/src/albedo/agent/model_loop/model_request.gleam
+@@ -6,8 +6,10 @@ import albedo/agent/model_loop/repetition
+ import albedo/kernel/execution/result_view as python_view
+ import albedo/kernel/execution/tool as cell_tool
+ import albedo/records/storage/requests
++import albedo/records/storage/sessions/family
+ import albedo/records/turn
+ import albedo_bytes/scalars
++import albedo_clock
+ import albedo_model as types
+ import albedo_model/refusal
+ import albedo_model/size
+@@ -29,6 +31,46 @@ import gleam/option.{type Option, None, Some}
+ import gleam/result
+ import gleam/string
+
++/// Invocation boundaries for this projection, newest first. No transcript
++/// payloads or provider prompts are kept here.
++pub type TurnClock {
++  TurnClock(root: Bool, projection: Option(String), steps: List(#(Int, Int)))
++}
++
++/// Freeze the clock before attempts start, so retries send identical controls.
++pub fn timed(
++  request: types.Request,
++  prefix: requests.Prefix,
++  clock: Option(TurnClock),
++  ledger: store.Store,
++  session: String,
++) -> #(Option(TurnClock), types.Request) {
++  use <- bool.guard(request.options.effort != Some(types.Persistent), #(
++    None,
++    request,
++  ))
++  let #(root, steps) = case clock {
++    Some(TurnClock(root, projection, steps))
++      if projection == prefix.projection_hash
++    -> #(root, steps)
++    Some(TurnClock(root, ..)) -> #(root, [])
++    None -> {
++      let member = family.operations().member
++      #(store.query(ledger, member(_, session)) == Ok(None), [])
++    }
++  }
++  let now = albedo_clock.system_ms()
++  let steps = case steps {
++    [#(count, _), ..] if count >= prefix.inputs -> [#(prefix.inputs, now)]
++    [#(_, last), ..] if now - last < 1000 -> steps
++    _ -> [#(prefix.inputs, now), ..steps]
++  }
++  let clock = TurnClock(root, prefix.projection_hash, steps)
++  let purpose = types.PersistentTurn(root, list.reverse(steps))
++  let options = types.Options(..request.options, purpose:)
++  #(Some(clock), types.Request(..request, options:))
++}
++
+ /// What the model is told when its turn ended with only reasoning, or
+ /// nothing at all: gemini-cli nudges the same way.
+ pub const speechless_nudge =
+diff --git a/apps/albedo/src/albedo/session/work/session_run.gleam b/apps/albedo/src/albedo/session/work/session_run.gleam
+index 4fb709709..66f07d782 100644
+--- a/apps/albedo/src/albedo/session/work/session_run.gleam
++++ b/apps/albedo/src/albedo/session/work/session_run.gleam
+@@ -682,6 +682,7 @@ fn turn_loop(
+   loop.Loop(
+     state.info.model,
+     client.resolved_effort,
++    None,
+     state.host,
+     prepared,
+     acquire_fn(owner, run_id, messages),
+diff --git a/apps/albedo/test/albedo/agent/model_loop/quiet_reset_test.gleam b/apps/albedo/test/albedo/agent/model_loop/quiet_reset_test.gleam
+index 203c728f3..a06ceb886 100644
+--- a/apps/albedo/test/albedo/agent/model_loop/quiet_reset_test.gleam
++++ b/apps/albedo/test/albedo/agent/model_loop/quiet_reset_test.gleam
+@@ -231,6 +231,7 @@ fn quiet_loop(
+   loop.Loop(
+     "model",
+     None,
++    None,
+     host,
+     prepared,
+     fn() { Error("unused") },
+diff --git a/apps/albedo/test/albedo/agent/model_loop/responding_test.gleam b/apps/albedo/test/albedo/agent/model_loop/responding_test.gleam
+index ae84a17b8..454d2a5d5 100644
+--- a/apps/albedo/test/albedo/agent/model_loop/responding_test.gleam
++++ b/apps/albedo/test/albedo/agent/model_loop/responding_test.gleam
+@@ -65,6 +65,30 @@ pub fn a_whole_answer_announces_once_test() -> Nil {
+   assert log == ["responding"]
+ }
+
++pub fn persistent_steps_replay_the_first_clock_after_a_tool_test() -> Nil {
++  use state <- with_replies(
++    [Ok(tool_turn("c1")), Ok(text_turn("done"))],
++    blocker(),
++  )
++  let seen = process.new_subject()
++  let send = state.upstream.stream
++  let upstream =
++    extension.Upstream(
++      ..state.upstream,
++      stream: fn(request: types.Request, event) {
++        process.send(seen, request.options.purpose)
++        send(request, event)
++      },
++    )
++  let state = loop.Loop(..state, upstream:, effort: Some(types.Persistent))
++  let assert Ok(_) = loop.run(state, "run-1", initial(), 0)
++  let assert Ok(types.PersistentTurn(True, [#(1, at)])) =
++    process.receive(seen, 0)
++  let assert Ok(types.PersistentTurn(True, [#(1, replayed), ..])) =
++    process.receive(seen, 0)
++  assert replayed == at
++}
++
+ pub fn each_request_that_answers_announces_test() -> Nil {
+   let assert #(Ok(_), log) =
+     run([
+@@ -548,6 +572,7 @@ fn fixture_loop(
+   loop.Loop(
+     "model",
+     None,
++    None,
+     host,
+     prepared,
+     fn() { Error("unused") },
+diff --git a/extensions/codex/README.md b/extensions/codex/README.md
+index b09c42150..a516e747f 100644
+--- a/extensions/codex/README.md
++++ b/extensions/codex/README.md
+@@ -26,3 +26,21 @@ totals omit image generation
+ [imagegen](../imagegen/README.md)).
+
+ See [authentication](../../robot-docs/auth.md).
++
++## Persistent reasoning
++
++Choose `/effort persistent` for long-running work on a model whose Codex catalog
++lists it. Normal efforts never select this mode as a fallback. The
++[adapter](src/albedo_ext_codex/extension.gleam) checks the serving account on
++each attempt. The [wire](src/albedo_ext_codex/wire.gleam) sends `disabled` for
++the fixed effort budget, not `none` or `persistent`.
++
++The [model loop](../../apps/albedo/src/albedo/agent/model_loop/loop.gleam) keeps
++the current turn's request boundaries. The
++[adapter](src/albedo_ext_codex/persistent.gleam) replays developer messages at
++those boundaries and starts a fresh sequence when compaction replaces history.
++They never enter the transcript. Only root turns get a task deadline. The
++[catalog](src/albedo_ext_codex/catalog.gleam) reads the numeric budget and
++optional refresh interval from `model_messages.persistent_turn_budget`. Without
++a valid budget, the deadline is 24 hours ahead and renews after 12 hours. It
++guides the model, not the runtime. Cancellation and timeouts still apply.
+diff --git a/extensions/codex/src/albedo_ext_codex/catalog.gleam b/extensions/codex/src/albedo_ext_codex/catalog.gleam
+index 9bc0a20d8..80271a21f 100644
+--- a/extensions/codex/src/albedo_ext_codex/catalog.gleam
++++ b/extensions/codex/src/albedo_ext_codex/catalog.gleam
+@@ -39,6 +39,7 @@ pub type Model {
+     max_context: Option(Int),
+     input: List(String),
+     efforts: List(String),
++    budget: Budget,
+     default_effort: Option(String),
+     service_tiers: Option(List(#(String, String))),
+     cyber_programs: Option(List(String)),
+@@ -47,6 +48,26 @@ pub type Model {
+   )
+ }
+
++pub type Budget {
++  Budget(seconds: Int, refresh: Option(Int))
++}
++
++const default_budget = Budget(86_400, Some(43_200))
++
++/// Read only numeric timing fields, never backend prompt text.
++fn turn_budget(fields: json_fields.Object) -> Budget {
++  let seconds = fn(key) {
++    case json_fields.read(fields, key, decode.int) {
++      Some(n) if n > 0 && n <= 4_294_967_295 -> Some(n)
++      _ -> None
++    }
++  }
++  case seconds("budget_seconds") {
++    Some(n) -> Budget(n, seconds("refresh_interval_seconds"))
++    None -> default_budget
++  }
++}
++
+ type Cache {
+   Cache(client_version: String, accounts: dict.Dict(String, List(Model)))
+ }
+@@ -205,12 +226,38 @@ pub fn lookup(
+           "" -> ""
+           version -> " (client " <> version <> ")"
+         },
+-      efforts: types.parse_efforts(found.efforts),
++      efforts: case list.contains(found.efforts, "persistent") {
++        True ->
++          list.append(types.parse_efforts(found.efforts), [types.Persistent])
++        False -> types.parse_efforts(found.efforts)
++      },
+     )
+     |> extension.with_albedo_default,
+   )
+ }
+
++/// Rotation must not send the wire value for persistent reasoning based
++/// on another account's catalog or just the model name.
++pub fn persistent_budget(
++  home: String,
++  account: String,
++  model: String,
++) -> Result(Budget, types.Error) {
++  let found = {
++    use cached <- result.try(cache(home))
++    use models <- result.try(dict.get(cached.accounts, account))
++    list.find(models, fn(row) {
++      row.slug == model && list.contains(row.efforts, "persistent")
++    })
++  }
++  found
++  |> result.map(fn(row) { row.budget })
++  |> result.replace_error(types.InvalidRequest(
++    "the selected Codex account does not advertise persistent reasoning for "
++    <> model,
++  ))
++}
++
+ /// Checks only one account's freshly refreshed backend model metadata. This is
+ /// intentionally independent of the merged picker list, which spans accounts.
+ pub fn fast_mode(
+@@ -546,6 +593,14 @@ fn model_decoder() -> decode.Decoder(Model) {
+     [],
+     decode.list(decode.string),
+   )
++  use budget <- decode.optional_field(
++    "persistent_turn_budget",
++    default_budget,
++    decode.one_of(
++      decode.map(decode.dict(decode.string, decode.dynamic), turn_budget),
++      or: [decode.success(default_budget)],
++    ),
++  )
+   use default_effort <- decode.optional_field(
+     "default_effort",
+     None,
+@@ -572,6 +627,7 @@ fn model_decoder() -> decode.Decoder(Model) {
+     max_context,
+     input,
+     usable_efforts(efforts),
++    budget,
+     validated_default(default_effort, usable_efforts(efforts)),
+     service_tiers,
+     cyber_programs,
+@@ -850,10 +906,11 @@ fn normalize_row(raw: Dynamic) -> Result(Model, Nil) {
+   let efforts =
+     json_fields.items(fields, "supported_reasoning_levels")
+     |> list.filter_map(fn(item) {
+-      decode.run(item, {
+-        use effort <- decode.field("effort", decode.string)
+-        decode.success(effort)
+-      })
++      decode.run(
++        item,
++        decode.one_of(decode.string, or: [decode.at(["effort"], decode.string)]),
++      )
++      |> result.map(string.lowercase)
+     })
+   let service_tiers =
+     dict.get(fields, "service_tiers")
+@@ -888,6 +945,10 @@ fn normalize_row(raw: Dynamic) -> Result(Model, Nil) {
+     ),
+     input,
+     usable_efforts(efforts),
++    fields
++      |> json_fields.nested("model_messages")
++      |> json_fields.nested("persistent_turn_budget")
++      |> turn_budget,
+     validated_default(
+       json_fields.text(fields, "default_reasoning_level"),
+       usable_efforts(efforts),
+@@ -920,6 +981,22 @@ fn encode_model(model: Model) -> json.Json {
+     #("visible", json.bool(model.visible)),
+     #("priority", json.int(model.priority)),
+   ]
++  let fields = case model.budget == default_budget {
++    True -> fields
++    False -> [
++      #(
++        "persistent_turn_budget",
++        json.object([
++          #("budget_seconds", json.int(model.budget.seconds)),
++          #(
++            "refresh_interval_seconds",
++            json.nullable(model.budget.refresh, json.int),
++          ),
++        ]),
++      ),
++      ..fields
++    ]
++  }
+   let fields = case model.cyber_programs {
+     None -> fields
+     Some(programs) -> [
+diff --git a/extensions/codex/src/albedo_ext_codex/extension.gleam b/extensions/codex/src/albedo_ext_codex/extension.gleam
+index 1475506c3..9c82ad38c 100644
+--- a/extensions/codex/src/albedo_ext_codex/extension.gleam
++++ b/extensions/codex/src/albedo_ext_codex/extension.gleam
+@@ -5,6 +5,7 @@ import albedo_ext_codex/accounts
+ import albedo_ext_codex/catalog
+ import albedo_ext_codex/imagegen
+ import albedo_ext_codex/imagegen_config
++import albedo_ext_codex/persistent
+ import albedo_ext_codex/search as codex_search
+ import albedo_ext_codex/wire
+ import albedo_model as types
+@@ -273,10 +274,26 @@ fn resolve(
+       context.cyber_access,
+       // The ChatGPT backend names no charge.
+       fn(client, request, on_event) {
+-        catalog.lookup(context.home, base_url, request.model)
+-        |> extension.with_model_facts("codex", request.model, Some(base_url))
+-        |> extension.within_listed_efforts(request, _)
+-        |> wire.stream(client, _, on_event)
++        use ready <- result.try(case request.options.effort {
++          Some(types.Persistent) -> {
++            use budget <- result.try(catalog.persistent_budget(
++              context.home,
++              client.account_id,
++              request.model,
++            ))
++            persistent.prepare(request, budget)
++          }
++          _ ->
++            catalog.lookup(context.home, base_url, request.model)
++            |> extension.with_model_facts(
++              "codex",
++              request.model,
++              Some(base_url),
++            )
++            |> extension.within_listed_efforts(request, _)
++            |> Ok
++        })
++        wire.stream(client, ready, on_event)
+       },
+     ),
+     connection,
+diff --git a/extensions/codex/src/albedo_ext_codex/persistent.gleam b/extensions/codex/src/albedo_ext_codex/persistent.gleam
+new file mode 100644
+index 000000000..129a3d158
+--- /dev/null
++++ b/extensions/codex/src/albedo_ext_codex/persistent.gleam
+@@ -0,0 +1,88 @@
++//// Codex persistent turns. Controls belong to the wire, not the transcript.
++
++import albedo_clock
++import albedo_ext_codex/catalog
++import albedo_model as types
++import gleam/json
++import gleam/list
++import gleam/option.{type Option, None, Some}
++import gleam/result
++
++const instruction =
++  "Persistent mode is active for this turn. Follow the user's active goals through to a verified result. Try another approach when blocked, follow long-running work to its requested stopping point, and report meaningful progress. Finish when the work is complete or you need the user's help. Respect scope, permissions, earlier time limits, pauses and stop requests. Never invent work to fill the time.\n"
++
++/// Recreate previous controls at their original input boundaries. A side
++/// request has no turn clock, so cannot inherit a task or extend its budget.
++pub fn prepare(
++  request: types.Request,
++  budget: catalog.Budget,
++) -> Result(types.Request, types.Error) {
++  case request.options.purpose {
++    types.PersistentTurn(root, steps) -> {
++      use input <- result.map(
++        project(request.input, steps, root, budget, 0, None, []),
++      )
++      types.Request(..request, input:)
++    }
++    _ -> Ok(request)
++  }
++}
++
++fn project(
++  input: List(types.Input),
++  steps: List(#(Int, Int)),
++  root: Bool,
++  budget: catalog.Budget,
++  previous: Int,
++  renewed: Option(Int),
++  chunks: List(List(types.Input)),
++) -> Result(List(types.Input), types.Error) {
++  case steps {
++    [] -> Ok(list.flatten(list.reverse([input, ..chunks])))
++    [#(position, now), ..rest] -> {
++      let #(before, after) = list.split(input, position - previous)
++      let renew = case renewed, budget.refresh {
++        None, _ -> True
++        Some(last), Some(interval) -> now - last >= interval * 1000
++        _, _ -> False
++      }
++      let text =
++        case renewed {
++          None -> instruction
++          Some(_) -> ""
++        }
++        <> "Current time: "
++        <> albedo_clock.format_rfc3339(now)
++        <> "."
++        <> case root && renew {
++          True ->
++            "\nTask deadline: "
++            <> albedo_clock.format_rfc3339(now + budget.seconds * 1000)
++            <> ". This replaces the previous task deadline, subject to any earlier user limit."
++          False -> ""
++        }
++      use item <- result.try(
++        types.replay_from_json(
++          types.Responses,
++          json.object([
++            #("type", json.string("message")),
++            #("role", json.string("developer")),
++            #("content", json.string(text)),
++          ]),
++        )
++        |> result.replace_error(types.InvalidRequest(
++          "invalid persistent control",
++        )),
++      )
++      let renewed = case renew {
++        True -> Some(now)
++        False -> renewed
++      }
++      project(after, rest, root, budget, position, renewed, [
++        [types.Replay(item)],
++        before,
++        ..chunks
++      ])
++    }
++  }
++}
+diff --git a/extensions/codex/src/albedo_ext_codex/wire.gleam b/extensions/codex/src/albedo_ext_codex/wire.gleam
+index 81db74823..0f2d61d60 100644
+--- a/extensions/codex/src/albedo_ext_codex/wire.gleam
++++ b/extensions/codex/src/albedo_ext_codex/wire.gleam
+@@ -267,7 +267,14 @@ fn responses_fields(
+       "reasoning",
+       json.object(case options.effort {
+         Some(effort) -> [
+-          #("effort", json.string(types.effort_name(effort))),
++          #(
++            "effort",
++            json.string(case effort {
++              // Persistent disables the fixed effort budget, not reasoning.
++              types.Persistent -> "disabled"
++              level -> types.effort_name(level)
++            }),
++          ),
+           #("summary", json.string("auto")),
+         ]
+         None -> [#("summary", json.string("auto"))]
+diff --git a/extensions/codex/test/albedo_ext_codex/catalog_test.gleam b/extensions/codex/test/albedo_ext_codex/catalog_test.gleam
+index 3a18e9d13..885bcf5c7 100644
+--- a/extensions/codex/test/albedo_ext_codex/catalog_test.gleam
++++ b/extensions/codex/test/albedo_ext_codex/catalog_test.gleam
+@@ -5,6 +5,7 @@ import albedo_bytes/ids
+ import albedo_clock
+ import albedo_ext_codex/catalog
+ import albedo_ext_codex/extension as codex
++import albedo_ext_codex/persistent
+ import albedo_ext_codex/wire as codex_wire
+ import albedo_file
+ import albedo_file/info
+@@ -22,6 +23,7 @@ import gleam/json
+ import gleam/list
+ import gleam/option.{None, Some}
+ import gleam/string
++import gleam/string_tree
+
+ /// A new directory standing in for the daemon home. The pid keeps a failed
+ /// run's leftovers apart from another VM's.
+@@ -287,6 +289,86 @@ pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
+   cleanup(home)
+ }
+
++pub fn persistent_follows_the_account_catalog_not_the_slug_test() -> Nil {
++  let home = temporary_home()
++  let models =
++    "{\"models\":[{\"slug\":\"next\",\"supported_reasoning_levels\":[\"high\",{\"effort\":\"persistent\"}],\"model_messages\":{\"persistent_turn_budget\":{\"budget_seconds\":60,\"refresh_interval_seconds\":30}}},{\"slug\":\"gpt-6.3-astra\",\"supported_reasoning_levels\":[\"high\"]}]}"
++  let http =
++    script([response(200, "{\"version\":\"1.2.3\"}"), response(200, models)])
++  let assert Ok(Nil) =
++    catalog.refresh_at(home, "access", "a", 1000, 10_000, get(http))
++  let assert Some(info) = catalog.lookup(home, "endpoint", "next")
++  assert info.efforts == [types.High, types.Persistent]
++  assert info.default_effort == Some(types.High)
++  assert catalog.persistent_budget(home, "a", "next")
++    == Ok(catalog.Budget(60, Some(30)))
++  let assert Error(types.InvalidRequest(_)) =
++    catalog.persistent_budget(home, "b", "next")
++  let assert Error(types.InvalidRequest(_)) =
++    catalog.persistent_budget(home, "a", "gpt-6.3-astra")
++  seed(
++    home,
++    "{\"accounts\":{\"a\":{\"models\":[{\"slug\":\"old\",\"efforts\":[\"persistent\"]}]}}}",
++  )
++  assert catalog.persistent_budget(home, "a", "old")
++    == Ok(catalog.Budget(86_400, Some(43_200)))
++  cleanup(home)
++}
++
++pub fn persistent_keeps_controls_at_their_original_boundaries_test() -> Nil {
++  let encode = fn(purpose) {
++    let request =
++      types.Request(
++        "next",
++        Some("system"),
++        [types.User("work"), types.Assistant("progress"), types.User("more")],
++        [],
++        None,
++        types.Options(
++          ..types.defaults,
++          effort: Some(types.Persistent),
++          purpose:,
++        ),
++      )
++    let assert Ok(ready) =
++      persistent.prepare(request, catalog.Budget(60, Some(30)))
++    let assert Ok(body) = codex_wire.encode("session", types.Responses, ready)
++    string_tree.to_string(body)
++  }
++  let steps = [#(1, 0), #(2, 29_000), #(3, 30_000)]
++  let body = encode(types.PersistentTurn(True, steps))
++  let assert Ok("disabled") =
++    json.parse(body, decode.at(["reasoning", "effort"], decode.string))
++  let assert Ok([
++    #("developer", "system"),
++    #("user", "work"),
++    #("developer", first),
++    #("assistant", "progress"),
++    #("developer", second),
++    #("user", "more"),
++    #("developer", third),
++  ]) =
++    json.parse(
++      body,
++      decode.at(
++        ["input"],
++        decode.list({
++          use role <- decode.field("role", decode.string)
++          use text <- decode.field("content", decode.string)
++          decode.success(#(role, text))
++        }),
++      ),
++    )
++  assert string.contains(first, "Task deadline: 1970-01-01T00:01:00.000Z")
++  assert second == "Current time: 1970-01-01T00:00:29.000Z."
++  assert string.contains(third, "Task deadline: 1970-01-01T00:01:30.000Z")
++  assert !string.contains(
++    encode(types.PersistentTurn(False, steps)),
++    "Task deadline:",
++  )
++  assert !string.contains(encode(types.GeneralRequest), "Persistent mode")
++}
++
+ pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {
+   let home = temporary_home()
+   let http =
+diff --git a/packages/albedo_anthropic/src/albedo_anthropic/request.gleam b/packages/albedo_anthropic/src/albedo_anthropic/request.gleam
+index 99d2db4b1..2010999fb 100644
+--- a/packages/albedo_anthropic/src/albedo_anthropic/request.gleam
++++ b/packages/albedo_anthropic/src/albedo_anthropic/request.gleam
+@@ -545,7 +545,7 @@ pub fn budget_thinking_fields(
+     types.Low -> 4096
+     types.Medium -> 8192
+     types.High -> 16_384
+-    types.XHigh | types.Max -> 32_768
++    types.XHigh | types.Max | types.Persistent -> 32_768
+   }
+   use max_tokens <- result.try(types.required_output_limit(
+     request,
+diff --git a/packages/albedo_gemini/src/albedo_gemini/request.gleam b/packages/albedo_gemini/src/albedo_gemini/request.gleam
+index f46244f6e..f34bc0763 100644
+--- a/packages/albedo_gemini/src/albedo_gemini/request.gleam
++++ b/packages/albedo_gemini/src/albedo_gemini/request.gleam
+@@ -186,7 +186,7 @@ fn effort_budget(
+     types.NoReasoning | types.Minimal if disable -> 0
+     types.NoReasoning | types.Minimal | types.Low -> low
+     types.Medium -> medium
+-    types.High | types.XHigh | types.Max -> high
++    types.High | types.XHigh | types.Max | types.Persistent -> high
+   }
+ }
+
+diff --git a/packages/albedo_model/src/albedo_model.gleam b/packages/albedo_model/src/albedo_model.gleam
+index ff1011539..0342a83ea 100644
+--- a/packages/albedo_model/src/albedo_model.gleam
++++ b/packages/albedo_model/src/albedo_model.gleam
+@@ -791,6 +791,9 @@ pub fn required_output_limit(
+ pub type Purpose {
+   GeneralRequest
+   SessionTitle
++  /// Only main-loop steps get a clock. Positions count input items before
++  /// each invocation, oldest first, with wall timestamps in milliseconds.
++  PersistentTurn(root: Bool, steps: List(#(Int, Int)))
+ }
+
+ /// A reasoning effort a request asks for, lowest first. A provider sends the
+@@ -805,6 +808,8 @@ pub type Effort {
+   High
+   XHigh
+   Max
++  /// Opt-in turn mode, never a fallback for an ordinary level.
++  Persistent
+ }
+
+ /// The name sessions, profiles, and the API spell `effort` with.
+@@ -817,6 +822,7 @@ pub fn effort_name(effort: Effort) -> String {
+     High -> "high"
+     XHigh -> "xhigh"
+     Max -> "max"
++    Persistent -> "persistent"
+   }
+ }
+
+@@ -830,13 +836,16 @@ pub fn parse_effort(name: String) -> Result(Effort, Nil) {
+     "high" -> Ok(High)
+     "xhigh" -> Ok(XHigh)
+     "max" -> Ok(Max)
++    "persistent" -> Ok(Persistent)
+     _ -> Error(Nil)
+   }
+ }
+
+-/// The efforts `names` spell, lowest first, leaving out a name that is none.
++/// Ordinary catalog levels. Only providers implementing persistent turns
++/// can explicitly add that mode.
+ pub fn parse_efforts(names: List(String)) -> List(Effort) {
+   list.filter_map(names, parse_effort)
++  |> list.filter(fn(level) { level != Persistent })
+   |> list.unique
+   |> list.sort(compare_effort)
+ }
+@@ -855,7 +864,10 @@ pub fn nearest_effort(wanted: Effort, offered: List(Effort)) -> Option(Effort) {
+     list.filter(offered, fn(level) {
+       level == wanted || effort_rank(level) < rank && level != NoReasoning
+     })
+-  let above = list.filter(offered, fn(level) { effort_rank(level) > rank })
++  let above =
++    list.filter(offered, fn(level) {
++      level != Persistent && effort_rank(level) > rank
++    })
+   list.max(below, compare_effort)
+   |> result.lazy_or(fn() { list.max(above, fn(a, b) { compare_effort(b, a) }) })
+   |> option.from_result
+@@ -878,6 +890,7 @@ fn effort_rank(effort: Effort) -> Int {
+     High -> 4
+     XHigh -> 5
+     Max -> 6
++    Persistent -> 7
+   }
+ }
+
+diff --git a/packages/albedo_model/test/albedo_model_test.gleam b/packages/albedo_model/test/albedo_model_test.gleam
+index 92fe0b1a5..c33de129f 100644
+--- a/packages/albedo_model/test/albedo_model_test.gleam
++++ b/packages/albedo_model/test/albedo_model_test.gleam
+@@ -16,6 +16,14 @@ pub fn an_effort_steps_down_before_it_steps_up_test() -> Nil {
+   assert albedo_model.nearest_effort(Medium, []) == None
+ }
+
++pub fn persistent_is_not_a_fallback_level_test() -> Nil {
++  let assert Ok(mode) = albedo_model.parse_effort("persistent")
++  assert albedo_model.effort_name(mode) == "persistent"
++  assert albedo_model.nearest_effort(High, [mode]) == None
++  assert albedo_model.nearest_effort(mode, [High, mode]) == Some(mode)
++  assert albedo_model.parse_efforts(["persistent", "high"]) == [High]
++}
++
+ pub fn stepping_down_never_turns_reasoning_off_test() -> Nil {
+   assert albedo_model.nearest_effort(Low, [NoReasoning, High]) == Some(High)
+   assert albedo_model.nearest_effort(NoReasoning, [NoReasoning, Low])
+diff --git a/robot-docs/models.md b/robot-docs/models.md
+index 36ad57d39..4c2c6dfd2 100644
+--- a/robot-docs/models.md
++++ b/robot-docs/models.md
+@@ -236,14 +236,15 @@ replace it with their own preferred level.
+
+ A request carries a typed effort from
+ [`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) (`none`,
+-`minimal`, `low`, `medium`, `high`, `xhigh`, or `max`), or no effort at all.
+-Saved session and profile choices stay strings (`inherit`, `default`, or a level
+-name). Session configuration, child and peer creation, profile settings, and the
+-proxy parse a level name with `types.parse_effort` when it arrives and refuse
+-any value it does not name. `runtime.resolve_effort` turns the saved choice into
+-the turn's effort by reading the profile, the model's levels, and the catalog,
+-leaving the decision to the pure `runtime.decide_effort` (which reads those only
+-when the choice needs them).
++`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or the opt-in Codex mode
++[`persistent`](../extensions/codex/README.md#persistent-reasoning)), or no
++effort at all. Saved session and profile choices stay strings (`inherit`,
++`default`, or a level name). Session configuration, child and peer creation,
++profile settings, and the proxy parse a level name with `types.parse_effort`
++when it arrives and refuse any value it does not name. `runtime.resolve_effort`
++turns the saved choice into the turn's effort by reading the profile, the
++model's levels, and the catalog, leaving the decision to the pure
++`runtime.decide_effort` (which reads those only when the choice needs them).
+
+ A provider sends the requested effort when the model takes it, and otherwise
+ applies its own rule using what its catalog knows about the model. Nothing

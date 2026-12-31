@@ -1,9 +1,11 @@
 # Local Albedo patches
 
 CrystalHeart's [Home Manager module](../../hosts/crystalheart/home/programs/albedo.nix)
-applies these patches in order at the root of the locked Albedo input. Only the
-web client uses the patched tree. Use `git apply`, not GNU `patch`: the terminal
-patch includes binary files.
+applies these patches in order at the root of the locked Albedo input. The
+module evaluates the patched flake with the original locked inputs so that the
+web client, daemon and separately compiled Gleam libraries use the same tree.
+This requires Nix import from derivation. Use `git apply`, not GNU `patch`:
+the terminal patch includes binary files.
 
 ## 0001 — Manual diff review
 
@@ -28,6 +30,15 @@ box lines, prompt separators and combining marks on the cell grid keeps them
 aligned at different zoom levels. The patch bundles the VT WebAssembly modules,
 Symbols Nerd Font Mono and their licenses. No patch dependencies.
 
-Removing xterm changes `web/package-lock.json`. Keep the module’s `npmDeps`
-output hash in sync with `npmDepsHash` in the patched `nix/packages/web.nix`.
-To drop 0003, remove its `git apply` line and the `npmDeps` override together.
+Removing xterm changes `web/package-lock.json`. The patch updates `npmDepsHash`
+in `nix/packages/web.nix` alongside it. To drop 0003, remove its `git apply` line.
+
+## 0004 — Persistent Codex reasoning
+
+Choose `/effort persistent` for long-running work on GPT-6.3 Astra or another
+model that advertises it in the serving Codex account's catalog. Albedo used to
+discard that level. Like [OMP](https://github.com/can1357/oh-my-pi/blob/ec57302d1316dac599fd11610135eebd3095c6b1/packages/ai/src/providers/openai-codex/request-transformer.ts#L142-L155),
+map it to `reasoning.effort = "disabled"` rather than turning reasoning off.
+Replay a clock within the turn and give root tasks a renewable deadline
+(default 24 hours, refreshed after 12). This guides the model, not the runtime.
+Other effort levels and defaults stay unchanged. No patch dependencies.
