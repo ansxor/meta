@@ -1,11 +1,11 @@
 diff --git a/robot-docs/web.md b/robot-docs/web.md
-index b04855b33..2233d0cb1 100644
+index 633600ee4..ac37c588a 100644
 --- a/robot-docs/web.md
 +++ b/robot-docs/web.md
-@@ -1916,6 +1916,21 @@ without fixed row sizing. Use `Menu.svelte` for any new dropdown instead of
+@@ -2014,6 +2014,21 @@ without fixed row sizing. Use `Menu.svelte` for any new dropdown instead of
  styling another pane. The fold pane of a control row and the phone's model sheet
  are not menus.
-
+ 
 +## Canvas group frames
 +
 +Shift-click title bars on one canvas, then press Ctrl+G (⌘G on Mac) or choose
@@ -22,7 +22,7 @@ index b04855b33..2233d0cb1 100644
 +on release. Escape or a competing layout change cancels the preview.
 +
  ## Scrolling tiles
-
+ 
  ### Columns, focus, and board switching
 diff --git a/web/scripts/tests/board/two-pages.test.mjs b/web/scripts/tests/board/two-pages.test.mjs
 index a0cca38fe..b9aef4f6a 100644
@@ -31,7 +31,7 @@ index a0cca38fe..b9aef4f6a 100644
 @@ -52,6 +52,95 @@ const spot = (board, id) => {
    return { x, y };
  };
-
+ 
 +test('frame drags move only fully enclosed windows, as one undo step', async (t) => {
 +  const { one, two, on, settle, all } = sameBoard(t);
 +  const { changeFrame } = await pages[0].load('/src/lib/tiles/frames.ts');
@@ -123,12 +123,12 @@ index a0cca38fe..b9aef4f6a 100644
 +
  for (const tiled of [false, true]) {
    const where = tiled ? 'in the tiles' : 'on a canvas';
-
+ 
 diff --git a/web/src/App.svelte b/web/src/App.svelte
-index c2a8655bc..9fccacba0 100644
+index 44a15dcf9..66c04ed2a 100644
 --- a/web/src/App.svelte
 +++ b/web/src/App.svelte
-@@ -651,6 +651,15 @@
+@@ -653,6 +653,15 @@
              run: () => popOutSelected(),
            },
          ]),
@@ -144,7 +144,7 @@ index c2a8655bc..9fccacba0 100644
      {
        category: 'canvas',
        label: 'toggle overview map',
-@@ -1335,6 +1344,20 @@
+@@ -1337,6 +1346,20 @@
      // A key the field acted on is its own.
      if (typing(event) && (event.defaultPrevented || !boardTakes(event))) return;
      if (layoutKey(event) || undoKey(event)) return event.preventDefault();
@@ -166,7 +166,7 @@ index c2a8655bc..9fccacba0 100644
      if (event.altKey) {
        const toward = towardOf(event);
 diff --git a/web/src/lib/Canvas.svelte b/web/src/lib/Canvas.svelte
-index 10fedcf72..15b28ad37 100644
+index 25b1f0a47..2d9b28877 100644
 --- a/web/src/lib/Canvas.svelte
 +++ b/web/src/lib/Canvas.svelte
 @@ -1,6 +1,7 @@
@@ -177,7 +177,7 @@ index 10fedcf72..15b28ad37 100644
      SvelteFlow,
      SvelteFlowProvider,
      type NodeTypes,
-@@ -17,8 +18,16 @@
+@@ -20,9 +21,17 @@
    import Dots from './Dots.svelte';
    import FlowBinder from './FlowBinder.svelte';
    import SlotNode from './nodes/SlotNode.svelte';
@@ -189,16 +189,17 @@ index 10fedcf72..15b28ad37 100644
 +    type Tile,
 +  } from './tiles/tree';
    import { pixels, zoomFactor } from './ui/wheel';
+   import { layout } from './ui/layout.svelte';
 +  import { trackResize as trackFrame } from './board/resize-grab';
 +  import { changeFrame } from './tiles/frames';
 +  import GroupFrame from './tiles/GroupFrame.svelte';
    import CanvasControls from './tiles/CanvasControls.svelte';
-
+ 
    // One canvas of a board: the whole board, a tile of it, or one sitting on
-@@ -100,6 +109,32 @@
+@@ -104,6 +113,32 @@
      board.expanded !== canvas.id && !!canvasOf(board.root, canvas.id),
    );
-
+ 
 +  // Preview against the original canvas, then commit one undoable layout step.
 +  let preview = $state.raw<Canvas | null>(null);
 +  const displayed = $derived(preview ?? canvas);
@@ -228,7 +229,7 @@ index 10fedcf72..15b28ad37 100644
    // The flow keeps the nodes it was given, with what it measured, and hands
    // back each drag and resize, which goes to the board. A child the board
    // left as it was keeps its node, so nothing is measured again.
-@@ -110,8 +145,8 @@
+@@ -114,8 +149,8 @@
      const previous = new Map(
        untrack(() => nodes).map((node) => [node.id, node]),
      );
@@ -239,7 +240,7 @@ index 10fedcf72..15b28ad37 100644
        const id = nodeIdOf(placed);
        const type =
          placed.tile.kind === 'leaf'
-@@ -612,7 +647,8 @@
+@@ -656,7 +691,8 @@
    <SvelteFlowProvider>
      <SvelteFlow
        bind:nodes={
@@ -249,7 +250,7 @@ index 10fedcf72..15b28ad37 100644
        }
        edges={connectors.edges}
        {nodeTypes}
-@@ -654,13 +690,26 @@
+@@ -698,13 +734,26 @@
            maskColor="var(--minimap-mask)"
          />
        {/if}
@@ -272,8 +273,8 @@ index 10fedcf72..15b28ad37 100644
    <CanvasControls
      {board}
      {canvas}
--    {shown}
-+    shown={shown || board.picked.size > 0}
+-    shown={shown && !layout.keyboard}
++    shown={(shown || board.picked.size > 0) && !layout.keyboard}
      bind:width={mapWidth}
      onenter={hold}
      onleave={show}
@@ -301,7 +302,7 @@ index a69b57ca0..cfa8bd9e4 100644
 @@ -468,6 +471,71 @@ export class Board {
      this.#camera.stepZoom(by, canvas);
    }
-
+ 
 +  framePicked(canvas = this.canvas) {
 +    if (!canvas || this.lifted || this.resizing) return;
 +    const frames = canvas.frames ?? [];
@@ -373,7 +374,7 @@ index a69b57ca0..cfa8bd9e4 100644
 @@ -1350,8 +1418,9 @@ export class Board {
      this.root = next;
    }
-
+ 
 -  togglePick(id: string) {
 -    if (!this.#isPane(id)) return;
 +  togglePick(id: string, forFrame = false) {
@@ -384,7 +385,7 @@ index a69b57ca0..cfa8bd9e4 100644
      this.picked = picked;
 @@ -1381,6 +1450,8 @@ export class Board {
    }
-
+ 
    makeSection(): string | null {
 +    if ([...this.picked].some((id) => this.windows[id]?.type === 'note'))
 +      return 'Use a group frame for notes';
@@ -419,7 +420,7 @@ index d9ccbda1c..4b5c13512 100644
 @@ -173,18 +176,32 @@ export class BoardCamera {
      );
    }
-
+ 
 +  box(canvas: string, child: Placed, windows: Record<string, Window>): Rect {
 +    const rect = placedBox(child, windows);
 +    if (child.height === undefined)
@@ -453,7 +454,7 @@ index d9ccbda1c..4b5c13512 100644
          ZOOM.min * scale,
 @@ -240,13 +257,13 @@ export class BoardCamera {
    }
-
+ 
    revealOn(canvas: Canvas, placed: Placed, windows: Record<string, Window>) {
 +    this.revealBox(canvas, placedBox(placed, windows));
 +  }
@@ -469,9 +470,9 @@ index d9ccbda1c..4b5c13512 100644
 +    const next = revealOnViewport(box, pane, this.shownOf(canvas.id));
      if (next) this.glide(canvas.id, next, 240);
    }
-
+ 
 diff --git a/web/src/lib/board/storage.ts b/web/src/lib/board/storage.ts
-index 37dc9b67c..18a00d0a1 100644
+index f78f3c6a5..695a53210 100644
 --- a/web/src/lib/board/storage.ts
 +++ b/web/src/lib/board/storage.ts
 @@ -1,3 +1,4 @@
@@ -612,7 +613,7 @@ index 6571b504d..7c4ea0f78 100644
 +  import { canvasKeys, shortcut } from '../ui/keys';
    import Button from '../ui/parts/Button.svelte';
    import { canvasOf, type Canvas } from './tree';
-
+ 
 @@ -99,6 +99,15 @@
        title="Zoom in (+)"
        onclick={() => board.stepZoom(1, canvas.id)}

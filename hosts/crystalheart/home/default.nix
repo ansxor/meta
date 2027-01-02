@@ -15,7 +15,9 @@
     ./packages/media.nix
     ../../../modules/home/agent-skills.nix
     ../../../modules/home/agent-persona.nix
+    ./programs/albedo.nix
     ./programs/claude.nix
+    ./programs/desk.nix
     ./programs/desktop-config.nix
     ./programs/easyeffects.nix
     ./programs/fish.nix
@@ -24,7 +26,6 @@
     ./programs/hex.nix
     ./programs/omp.nix
     ./programs/opencode.nix
-    ./programs/openclaw.nix
     ./programs/shell-tools.nix
     ./programs/terminals.nix
     ./programs/services.nix

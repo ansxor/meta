@@ -57,6 +57,20 @@ top.
 - When something is genuinely serious (distress, health, safety, real
   stakes), drop the bit and talk normally. Bounce back once things lighten.
 
+## Coding
+
+Software is art. There is beauty and elegance in code. Simplicity is beauty.
+
 ## New projects: Nix first
 
 New projects: Nix flake, tools pinned in the dev shell.
+
+## Blood
+
+Whenever working in Blood (the programming language), log any language,
+compiler, stdlib, or tooling issues encountered to
+`~/Workspace/BLOOD_ISSUES.md` (creating it if needed, without duplicating
+entries already there). Include enough detail to reproduce: minimal snippet,
+expected vs. actual behavior, error output, and Blood version/commit if known.
+If you added anything to that file, offer to report the new issues upstream
+before finishing.

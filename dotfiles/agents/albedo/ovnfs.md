@@ -1,15 +1,20 @@
 # Coding in ovnfs
 
-Do coding work in an ovnfs checkout by default, not in the user's folder. Open
-it when you start the actual coding: implementing, fixing, refactoring or
-running experiments that change files. Reading and planning beforehand can
-happen in the original folder.
+Work in place by default. When in doubt, work in place.
 
-Skip it for questions, issues, PR descriptions, git housekeeping, small prompt
-or note edits and other meta work, or when the user asks you to work in place.
+Use an ovnfs checkout only for substantial software development (features,
+nontrivial bug fixes, refactors), experiments that need isolation, or when the
+user asks for one. Open it when implementation starts, not for reading or
+planning. Honor explicit requests to work in place.
 
-Use ovnfs instead of `worktrees.create()` or `worktree=True`: a checkout includes
-the folder's uncommitted and untracked files.
+Work directly for Nix configuration (including `~/Workspace/nix-config`),
+dotfiles, system administration, other configuration, and small localized code
+changes. Documentation, prompts, instructions, questions, issues, PR descriptions,
+Git housekeeping and other meta work also stay in place.
+
+The rest of this workflow applies only when using ovnfs. Use it instead of
+`worktrees.create()` or `worktree=True`: a checkout includes the folder's
+uncommitted and untracked files.
 
 ## Open
 
@@ -37,45 +42,67 @@ files only if one only reads.
 If you are a subagent, leave merging and removal to your parent. If you had to
 open a checkout yourself, include its name in your result.
 
-## Finish
+## Commit
 
-Once checks pass, stop and leave the checkout in place. Never merge or remove it
-until the user confirms. Show them the changes:
+Commit your work in the checkout. This never needs permission: the user's branch
+doesn't change until you merge.
+
+The checkout opens with the user's uncommitted work in it, staged files included.
+That work isn't yours to commit, so name your own files, after `git add` for new
+ones: `git commit -m "..." -- <paths>`. Never use `git add -A` or `git commit -a`.
+
+If the user already had uncommitted edits in a file you changed, leave that file
+uncommitted. Never stash or revert the user's edits in the checkout to get a clean
+tree: merging would then delete them from the user's folder.
+
+## Get it ready to merge
+
+Once checks pass, make sure it merges cleanly before you ask:
 
 ```python
-display(await run("ovnfs", "diff", name, "-p").text(), title=name)
+print(await run("ovnfs", "land", name, "--skip-dirty", "--dry-run").text(check=False))
 ```
 
-Then summarize the work and check results, give the checkout's path, ask whether
-to merge it, and end your turn. Passing checks or being asked to do the task is
-not confirmation. If you change the checkout after they confirm, ask again.
+Fix whatever it reports in the checkout, never in the user's folder, so don't use
+`--markers`:
+
+- The branch moved: `git fetch <folder> <branch>`, then
+  `git rebase --autostash FETCH_HEAD`.
+- It conflicts with the user's uncommitted changes: `ovnfs pull <name>`.
+
+Resolve conflicts so both sides' intent survives, commit, rerun the checks and
+repeat the dry run until it succeeds. If a resolution has to drop something the
+user wrote, say so when you ask.
+
+## Ask
+
+Never merge or remove the checkout until the user confirms. Summarize the
+changes and check results in chat. Do not use `display()` for diffs unless the
+user explicitly asks to see one.
+
+Give the checkout's path, name any files that will arrive uncommitted, ask
+whether to merge, and end your turn. Passing checks or being asked to do the
+task is not confirmation.
 
 ## Merge, once confirmed
 
-Bring the work back as uncommitted edits, then remove the checkout:
+If the folder changed since you asked, repeat the preparation steps above.
+Approval survives clean rebases and conflict resolutions that preserve the
+approved behavior, scope, and existing work. Rerun relevant checks and the
+dry run, then merge without asking again once they pass. Ask again only if
+merging would materially change the approved behavior or scope, discard
+existing work, or you cannot verify that both sides' intent is preserved.
 
 ```python
 os.chdir(folder)
-await run("ovnfs", "apply", name, "--atomic").text()
+await run("ovnfs", "land", name, "--skip-dirty").text()  # your commits, on the user's branch
+await run("ovnfs", "apply", name, "--atomic").text()  # files left uncommitted, if any
 await run("ovnfs", "rm", name).text()
 ```
 
-`.text()` raises `JobFailed` on a conflict, so the checkout is only removed after
-a clean merge. Always pass `--atomic`: without it, a conflict writes markers into
-the user's folder.
+`.text()` raises `JobFailed` if a step fails, so the checkout is only removed after
+everything merged. Skip `apply` when you left nothing uncommitted, and skip
+`land` when the folder isn't a Git repository.
 
-If the user asked for commits, commit in the checkout before asking, then use
-`run("ovnfs", "land", name)` instead of `apply`. If it says the branch moved, add
-`"--rebase"`. After a successful rebase, `rm` needs `"--force"` because the
-checkout still holds the original commits.
-
-On a conflict, merge the folder's changes into the checkout:
-
-```python
-print(await run("ovnfs", "pull", name).text(check=False))  # exits 1 on conflicts
-os.chdir(checkout)
-```
-
-Resolve the markers there, rerun the checks, then show the result and ask again
-before merging. Only remove checkouts you opened: `rm` discards whatever was not
-merged back.
+Only remove checkouts you opened, and don't use `rm --force` to get past a
+refusal: it means something wasn't merged.

@@ -129,11 +129,10 @@
   # transition. Prefer real nixpkgs packages where possible.
   programs.nix-ld = {
     enable = true;
-    # Merged with the module's default set. hidapi: SteamControllerGyroDSU
-    # (hosts/crystalheart/home/programs/user-services.nix). The rest are dlopened by
-    # Tern's GUI (~/.local/bin/tern).
     libraries = with pkgs; [
-      hidapi
+      hidapi # SteamControllerGyroDSU
+      libgbm # Mission Center's Flatpak runs missioncenter-magpie on the host.
+      # Tern's GUI (~/.local/bin/tern)
       libGL
       vulkan-loader
       wayland

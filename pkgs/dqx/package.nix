@@ -6,18 +6,25 @@
 #   dqx install    download the free-trial installer (~3 GB) and run it
 #   dqx launcher   official launcher: first patch, account registration
 #   dqx            dqxclarity; its Launch tab starts the game
-#   dqx clarity    download or update dqxclarity
+#   dqx clarity    sync the Nix-built dqxclarity into the prefix
+#
+# With `vpnRunner` set, every command runs under it; `dqx --direct ...` does not.
 {
   lib,
   stdenvNoCC,
   fetchurl,
+  buildDotnetModule,
+  dotnetCorePackages,
+  python3,
   symlinkJoin,
   writeShellApplication,
   makeDesktopItem,
   umu-launcher,
   curl,
   unzip,
+  dqxclaritySrc,
   prefix ? "$HOME/Games/dqx",
+  vpnRunner ? null,
 }:
 
 let
@@ -39,6 +46,56 @@ let
     '';
   });
 
+  # Upstream release zip used solely to extract the three MSVC/Windows-only
+  # native DLLs (LocaleHook.dll, PacketWarden.dll, wanakana.dll) that
+  # DqxClarity.csproj embeds into dqxclarity.exe; version.dll is in the repo.
+  upstreamClarityZip = fetchurl {
+    url = "https://github.com/dqx-translation-project/dqxclarity/releases/download/v6.10.0/dqxclarity.zip";
+    hash = "sha256-DidKfPVJHJMo26HXl/MXPKhl+CfeJ6Ax6YHMSJFZo84=";
+  };
+
+  clarity = buildDotnetModule {
+    pname = "dqxclarity";
+    version = lib.strings.trim (builtins.readFile "${dqxclaritySrc}/version.update");
+    src = dqxclaritySrc;
+
+    projectFile = "DqxClarity/DqxClarity.csproj";
+    nugetDeps = ./deps.json;
+    dotnet-sdk = dotnetCorePackages.sdk_9_0;
+    dotnet-runtime = dotnetCorePackages.runtime_9_0;
+
+    runtimeId = "win-x64";
+    selfContainedBuild = true;
+    dotnetFlags = [
+      "-p:EnableWindowsTargeting=true"
+      "-p:PublishSingleFile=true"
+    ];
+
+    nativeBuildInputs = [ python3 ];
+
+    preBuild = ''
+      python3 ${./extract-native-dlls.py} ${upstreamClarityZip} DqxClarity/native
+      for dll in LocaleHook.dll PacketWarden.dll wanakana.dll version.dll; do
+        test -f "DqxClarity/native/$dll" || { echo "missing native/$dll" >&2; exit 1; }
+      done
+    '';
+
+    # Publish a self-contained Windows PE single-file binary; skip Linux ELF fixups/wrappers.
+    dontFixup = true;
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out/misc_files
+      dotnet publish DqxClarity/DqxClarity.csproj \
+        --no-restore -c Release -r win-x64 --self-contained true \
+        -p:EnableWindowsTargeting=true -p:PublishSingleFile=true \
+        -p:Version="$version" -o publish_out
+      cp publish_out/dqxclarity.exe $out/
+      cp version.update $out/
+      cp clarity_dialog.db $out/misc_files/
+      runHook postInstall
+    '';
+  };
+
   dqx = writeShellApplication {
     name = "dqx";
     runtimeInputs = [
@@ -47,9 +104,18 @@ let
       unzip
     ];
     text = ''
+      if [ "''${1:-}" = --direct ]; then
+        shift
+      ${lib.optionalString (vpnRunner != null) ''
+        else
+          exec ${vpnRunner} "$0" --direct "$@"
+      ''}
+      fi
+
       prefix=''${DQX_PREFIX:-${prefix}}
       game="$prefix/drive_c/Program Files (x86)/SquareEnix/DRAGON QUEST X"
       steamuser="$prefix/drive_c/users/steamuser"
+      clarity_dir="$steamuser/dqxclarity"
       logs=''${XDG_STATE_HOME:-$HOME/.local/state}/dqx
 
       # Launch options from https://ethene.wiki/wiki/Linux_Installation.
@@ -62,6 +128,13 @@ let
       export WINEDLLOVERRIDES="d3dx9_43=n,b;qasf,wmvdecod,wmadmod=n,b;version=n,b"
       mkdir -p "$prefix" "$logs"
 
+      # The installers and launchers resolve paths like .\Bin.0\ against
+      # the working directory, as when Steam or Explorer starts them.
+      run() (
+        cd "$(dirname "$1")"
+        umu-run "$1"
+      )
+
       require_game() {
         if [ ! -f "$game/Boot/DQXBoot.exe" ]; then
           echo "DQX is not installed in $prefix; run 'dqx install' first." >&2
@@ -70,11 +143,22 @@ let
       }
 
       install_clarity() {
-        zip="$steamuser/dqxclarity.zip"
-        curl -fL -o "$zip" https://github.com/dqx-translation-project/dqxclarity/releases/latest/download/dqxclarity.zip
-        # Overwrites in place so user_settings.ini (API keys, login) survives.
-        unzip -oq "$zip" -d "$steamuser"
-        rm "$zip"
+        # Sync the locally built dqxclarity.exe into the prefix without touching
+        # user_settings.ini, language-packs/, or an existing clarity_dialog.db cache.
+        mkdir -p "$clarity_dir/misc_files"
+        install -m 644 ${clarity}/dqxclarity.exe "$clarity_dir/dqxclarity.exe"
+        install -m 644 ${clarity}/version.update "$clarity_dir/version.update"
+        if [ ! -f "$clarity_dir/misc_files/clarity_dialog.db" ]; then
+          install -m 644 ${clarity}/misc_files/clarity_dialog.db "$clarity_dir/misc_files/clarity_dialog.db"
+        fi
+        printf '%s
+' "${clarity}" > "$clarity_dir/.nix-clarity-store"
+      }
+
+      ensure_clarity() {
+        if [ ! -f "$clarity_dir/dqxclarity.exe" ]           || [ ! -f "$clarity_dir/.nix-clarity-store" ]           || [ "$(cat "$clarity_dir/.nix-clarity-store")" != "${clarity}" ]; then
+          install_clarity
+        fi
       }
 
       case ''${1:-play} in
@@ -89,14 +173,14 @@ let
             mv "$zip.part" "$zip"
           fi
           unzip -oq "$zip" -d "$dir"
-          umu-run "$(find "$dir" -iname DQXInstaller_ft.exe -print -quit)"
+          run "$(find "$dir" -iname DQXInstaller_ft.exe -print -quit)"
           require_game
           rm -rf "$dir"
           echo "Installed. Run 'dqx launcher' to patch the game and register your account."
           ;;
         launcher)
           require_game
-          exec umu-run "$game/Boot/DQXBoot.exe"
+          run "$game/Boot/DQXBoot.exe"
           ;;
         clarity)
           require_game
@@ -104,11 +188,11 @@ let
           ;;
         play)
           require_game
-          [ -f "$steamuser/dqxclarity/dqxclarity.exe" ] || install_clarity
-          exec umu-run "$steamuser/dqxclarity/dqxclarity.exe"
+          ensure_clarity
+          run "$clarity_dir/dqxclarity.exe"
           ;;
         *)
-          echo "usage: dqx [play|install|launcher|clarity]" >&2
+          echo "usage: dqx [--direct] [play|install|launcher|clarity]" >&2
           exit 2
           ;;
       esac
@@ -133,8 +217,9 @@ symlinkJoin {
     (entry "dqx" "Dragon Quest X" "dqx")
     (entry "dqx-launcher" "Dragon Quest X Launcher" "dqx launcher")
   ];
+  passthru = { inherit clarity; };
   meta = {
-    description = "Dragon Quest X with dqxclarity under umu-launcher and Proton-CachyOS";
+    description = "Dragon Quest X with locally built dqxclarity under umu-launcher and Proton-CachyOS";
     homepage = "https://ethene.wiki/wiki/Linux_Installation";
     platforms = [ "x86_64-linux" ];
     mainProgram = "dqx";

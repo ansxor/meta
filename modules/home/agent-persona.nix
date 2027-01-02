@@ -1,43 +1,47 @@
 { config, ... }:
 
-# One persona, shared by every coding agent. Source of truth:
-# dotfiles/agents/PERSONA.md, installed as each harness's global
-# instructions / personality block:
+# One persona and one set of instructions, shared by every coding agent:
 #
-#   claude     ~/.claude/CLAUDE.md        (subagents inherit it; the file's
-#                                         "main session only" gate applies)
-#   codex      ~/.codex/AGENTS.md         (same)
-#   pi         ~/.pi/agent/AGENTS.md      (same)
-#   opencode   ~/.config/opencode/AGENTS.md (same)
-#   antigravity ~/.gemini/AGENTS.md       (same)
-# omp        ~/.omp/agent/PERSONALITY.md (replaces the personality block;
-#                                         omp task subagents always run with
-#                                         personality `none`, so the gate is
-#                                         moot there)
+#   dotfiles/agents/PERSONA.md   voice, for the main session only
+#   dotfiles/agents/AGENTS.md    instructions for subagents too
 #
-# Antigravity additionally gets the `planner` custom agent
-# (dotfiles/agents/planner/agent.md) at ~/.gemini/config/agents/planner/agent.md:
-# a read-only discussion/planning persona whose output is a handoff plan
-# for omp to implement. Same out-of-store symlink treatment.
+# omp takes them separately:
 #
-# Out-of-store symlinks, so editing PERSONA.md takes effect on the next
-# session without a rebuild. The linked file is the same inode everywhere:
-# a harness that rewrites its copy in place would clobber the shared source,
-# so treat these paths as agent inputs, never scratch space.
+#   PERSONA.md  ~/.omp/agent/PERSONALITY.md    (subagents run with personality `none`)
+#   AGENTS.md   ~/.omp/agent/AGENTS.shared.md  (its subagents drop any file named
+#                                               AGENTS.md; `contextFiles.extra` in
+#                                               config.yml loads this one for all)
+#
+# Those are out-of-store symlinks, so edits apply to the next session. The other
+# harnesses read a single global file, so they get both merged, persona first:
+#
+#   claude       ~/.claude/CLAUDE.md
+#   codex        ~/.codex/AGENTS.md
+#   pi           ~/.pi/agent/AGENTS.md
+#   opencode     ~/.config/opencode/AGENTS.md
+#   antigravity  ~/.gemini/AGENTS.md
+#
+# The merged file is built, so an edit reaches them on the next switch.
+#
+# Albedo gets AGENTS.md alone, linked in
+# hosts/crystalheart/home/programs/albedo.nix.
 let
-  persona = "${config.home.homeDirectory}/Workspace/nix-config/dotfiles/agents/PERSONA.md";
-  link = config.lib.file.mkOutOfStoreSymlink persona;
+  agents = "${config.home.homeDirectory}/Workspace/nix-config/dotfiles/agents";
+  link = path: config.lib.file.mkOutOfStoreSymlink "${agents}/${path}";
+  merged.text = ''
+    ${builtins.readFile ../../dotfiles/agents/PERSONA.md}
+    ${builtins.readFile ../../dotfiles/agents/AGENTS.md}'';
 in
 {
   home.file = {
-    ".claude/CLAUDE.md".source = link;
-    ".codex/AGENTS.md".source = link;
-    ".pi/agent/AGENTS.md".source = link;
-    ".gemini/AGENTS.md".source = link;
-    ".gemini/config/agents/planner/agent.md".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/Workspace/nix-config/dotfiles/agents/planner/agent.md";
-    ".omp/agent/PERSONALITY.md".source = link;
+    ".omp/agent/PERSONALITY.md".source = link "PERSONA.md";
+    ".omp/agent/AGENTS.shared.md".source = link "AGENTS.md";
+
+    ".claude/CLAUDE.md" = merged;
+    ".codex/AGENTS.md" = merged;
+    ".pi/agent/AGENTS.md" = merged;
+    ".gemini/AGENTS.md" = merged;
   };
 
-  xdg.configFile."opencode/AGENTS.md".source = link;
+  xdg.configFile."opencode/AGENTS.md" = merged;
 }

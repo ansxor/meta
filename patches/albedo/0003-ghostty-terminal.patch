@@ -5,7 +5,7 @@ index 2f9def458935884695398d4b74939e2b55e55590..2c9363fc5b9662d9e6b72b57daf33f68
 @@ -147,6 +147,23 @@ Diffs, Words and Highlights from The Pierre Computer Company (`@pierre/diffs`,
  Shiki, MIT; Pele (https://pele.run, by Obsidian), MIT. The client's about pane
  lists them with links.
-
+ 
 +## Web terminal
 +
 +The [terminal](web/src/lib/ghostty) comes from Cairn's `web/src/lib/ghostty` at
@@ -24,35 +24,35 @@ index 2f9def458935884695398d4b74939e2b55e55590..2c9363fc5b9662d9e6b72b57daf33f68
 +updating.
 +
  ## Lobe icons
-
+ 
  The usage screens draw the mark of a model's or an account's provider
 diff --git a/nix/packages/web.nix b/nix/packages/web.nix
-index 190882324364748256756edd9741ffeb5e452b41..2acc9b5e8b1fe125110f4b0ca0f8ca4a315830df 100644
+index 8706f57d0ed0ca103c3c141bbb36e84763c7bf60..cd9f2a3a4a7f645a147fe8382f80bfd904dbb9f8 100644
 --- a/nix/packages/web.nix
 +++ b/nix/packages/web.nix
 @@ -32,7 +32,7 @@ in
          ../../web/scripts/site-policy.mjs
        ];
      };
--    npmDepsHash = "sha256-swkpyrza0lVcdktPT74154jG+gJi05qCzB+qgaAZwkc=";
-+    npmDepsHash = "sha256-NIzhYzPfQOsUt0FiIybRBOns/Gk2x4dxbJn3b4uc8Ig=";
+-    npmDepsHash = "sha256-y6So+1bk+pnEFYakQohcQVgj5cyFxyj4imDseNinIB0=";
++    npmDepsHash = "sha256-mrB9D4Gs4tbBhW+uGHBFXfZFaeZDIo18J1I6O4VueUI=";
      env = {
        ALBEDO_IROH_WEB = toString irohWeb;
        ALBEDO_OPENAPI_SPEC = "${openapiSpec}/openapi.yaml";
 diff --git a/nix/treefmt.nix b/nix/treefmt.nix
-index ca2527f6f8c54f4e4e72b1d2fb565b01ab6a0a94..962af1bfd280f58641811520426c0f35fc6fe09f 100644
+index 0dab714c01fcdfcc0c8e0a6d275a290014822654..279e9cf969e8cfd7ed0031de3218fe50210fdc28 100644
 --- a/nix/treefmt.nix
 +++ b/nix/treefmt.nix
-@@ -8,6 +8,7 @@ _: {
+@@ -6,6 +6,7 @@ _: {
+   }: {
+     # Keep upstream sources and byte-sensitive build fixtures intact.
      treefmt.config.settings.global.excludes = [
-       "vendor/**"
-       "cli/third_party/**"
 +      "web/src/lib/ghostty/**"
        "apps/albedo/priv/linguist/**"
        "apps/albedo/test/fixtures/build-digest/**"
      ];
 diff --git a/robot-docs/web.md b/robot-docs/web.md
-index b04855b33c2f77efcf43b8666b74beb63823996f..99f7f3a70ad68e003b661c8869f02952a05f1d17 100644
+index a98ab338e9daf163989fcc431f4a815045696c0f..6ad3aebd0f2575c179808a6bc1604fa467075f57 100644
 --- a/robot-docs/web.md
 +++ b/robot-docs/web.md
 @@ -63,8 +63,8 @@ using the overlay geometry, scope `.start` and `.end` title-bar padding to
@@ -63,10 +63,10 @@ index b04855b33c2f77efcf43b8666b74beb63823996f..99f7f3a70ad68e003b661c8869f02952
 -the terminal when it receives keyboard focus.
 +`.focus[role='dialog']`. The docked chat is a region and does not need the
 +offset.
-
+ 
  The main process allows named pane pop-outs only at the selected gateway origin.
  [Paired workspaces](../web/src/lib/board/popouts.svelte.ts) use one window. Hand
-@@ -2342,8 +2342,8 @@ recently visited open boards (1-6, defaulting to 3 for the active board plus two
+@@ -2440,8 +2440,8 @@ recently visited open boards (1-6, defaulting to 3 for the active board plus two
  parked boards, configured under **layout** in **settings**) parked in an
  off-screen `#parking` container (`visibility: hidden`, `contain: strict`) across
  board switches instead of unmounting them. Chats, scroll offsets, iframes, and
@@ -75,26 +75,40 @@ index b04855b33c2f77efcf43b8666b74beb63823996f..99f7f3a70ad68e003b661c8869f02952
 +terminal canvases survive board switches and reattach with `moveBefore`. Closing
 +a window, closing a board tab, or deleting a board drops them so `#collect`
  unmounts them on the next frame.
-
+ 
  The board being left must be parked before Svelte unmounts it. The setter of
-@@ -2450,9 +2450,10 @@ The `animateFaces` browser preference ("animate session faces") and
+@@ -2548,12 +2548,10 @@ The `animateFaces` browser preference ("animate session faces") and
  clock. Offscreen faces and hidden tabs pause the clock too. A screen reader
  hears the face as an image named for its mood, never its frames.
-
+ 
 -The `blinkCursor` preference ("blink terminal cursor") controls xterm's
 -`cursorBlink` option in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte),
--read when a terminal opens.
+-read when a terminal opens. WebGL draws its own cursor. The DOM renderer uses
+-xterm's cursor classes, but the shared clock paints the two blink phases instead
+-of a continuous CSS animation. Only a focused DOM terminal with blinking enabled
+-and no reduced-motion preference subscribes. Blur or disposal releases it.
 +[`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) reads `blinkCursor`
 +("blink terminal cursor") when a terminal opens. The
 +[surface](../web/src/lib/ghostty/surface.ts) blinks only a focused, visible,
 +blinking cursor and respects reduced motion.
-
+ 
  Do not put a descendant `:has()` on an element that holds a chat. Chrome matches
  it again for every node a streamed reply adds, over the whole subtree:
-@@ -2498,34 +2499,49 @@ attaches to the same shell (used by the error banner's retry), and automatic
+@@ -2587,8 +2585,8 @@ signal, and stop before PTY output.
+ [PtyClient](../web/src/lib/runtime/terminals.svelte.ts) opts into
+ [output receipts](../docs/http-api-design.md#terminal-output-receipts) when the
+ daemon advertises them. [PtyView](../web/src/lib/views/PtyView.svelte) returns
+-credit from xterm's write callback, not on socket arrival. The worker stops
+-sending to a viewer when a frame fills its
++credit after Ghostty's synchronous `write`, not on socket arrival. The worker
++stops sending to a viewer when a frame fills its
+ [output window](../apps/albedo/src/albedo/records/commands/terminals/flow.gleam).
+ The window starts at 160 KiB. Every 64 KiB of reported progress after the first
+ positive receipt, it adjusts to 220 ms of throughput, clamped to 160 through 768
+@@ -2618,18 +2616,26 @@ attaches to the same shell (used by the error banner's retry), and automatic
  reconnects after a dropped socket never replace the shell. Do not keep `restart`
  in options that later attaches reuse.
-
+ 
 -[`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL
 -renderer using a 600 ms blink timer, whereas the DOM renderer's CSS blink
 -animation keeps a focused page drawing at 60 frames per second. Because Chrome
@@ -103,7 +117,34 @@ index b04855b33c2f77efcf43b8666b74beb63823996f..99f7f3a70ad68e003b661c8869f02952
 -renderer while keeping its buffer. A browser without WebGL2 starts on the DOM
 -renderer. Each WebGL terminal holds its own glyph atlas and canvas, so many open
 -terminals use more memory than on the DOM renderer.
--
++The board and focused chat share
++[`PtyView.svelte`](../web/src/lib/views/PtyView.svelte). It loads Cairn's
++[terminal surface](../web/src/lib/ghostty/surface.ts) on demand. The
++[WebAssembly runtime](../web/src/lib/ghostty/runtime.ts) is shared, but each
++[Ghostty core](../web/src/lib/ghostty/core.ts) owns its grid and up to 10 MB of
++scrollback. The first fit supplies the attach size. Later resizes settle for 150
++ms or until pointer release. A load failure offers retry before attaching.
++Closing the view disposes its surface and detaches its client, not the shell.
++
++Pass socket bytes straight to `write`, even across a split UTF-8 character. Pass
++the history frame to `resetAndWrite` instead. It suspends the PTY reply callback
++before cancelling any unfinished control sequence, resetting the grid and
++parsing history, so an old cursor query cannot move the live shell's prompt. Use
++`onData` for typing, composition and paste, which follow the prompt. Route focus
++and mouse reports through `onReply` or `onBinary` so reading scrollback survives
++a focus change.
+ 
+ Both the desk and the board use
+ [PtyView.svelte](../web/src/lib/views/PtyView.svelte) for local echo.
+-[TerminalEcho](../web/src/lib/runtime/xterm/echo.ts) measures the delay from
++[TerminalEcho](../web/src/lib/runtime/terminal-echo.ts) measures the delay from
+ input to the matching parsed cells, including a shell reached through SSH. Above
+ 30 ms of smoothed delay it previews printable ASCII and backspace on the current
+ line. At 20 ms or less it stops. The dotted underline marks pending text. Only
+@@ -2644,25 +2650,32 @@ scroll, resize, loss of focus or disconnect discard the run. An unanswered key
+ expires after 1.2 seconds. After five idle seconds the next key needs
+ confirmation again.
+ 
 -Because a canvas scaled with its window turns into a stretched bitmap, a
 -board-mounted terminal undoes its window's `zoomOf`. Its box is `zoom` times
 -larger and scaled back down, and its font is `zoom` times bigger, so text
@@ -123,23 +164,6 @@ index b04855b33c2f77efcf43b8666b74beb63823996f..99f7f3a70ad68e003b661c8869f02952
 -multiply to nearly 1 at most zoom steps, Chrome would smooth it as a scaled
 -bitmap, so when zoom is idle the canvas sets `image-rendering: pixelated`, while
 -an active pinch stays smooth.
-+The board and focused chat share
-+[`PtyView.svelte`](../web/src/lib/views/PtyView.svelte). It loads Cairn's
-+[terminal surface](../web/src/lib/ghostty/surface.ts) on demand. The
-+[WebAssembly runtime](../web/src/lib/ghostty/runtime.ts) is shared, but each
-+[Ghostty core](../web/src/lib/ghostty/core.ts) owns its grid and up to 10 MB of
-+scrollback. The first fit supplies the attach size. Later resizes settle for 150
-+ms or until pointer release. A load failure offers retry before attaching.
-+Closing the view disposes its surface and detaches its client, not the shell.
-+
-+Pass socket bytes straight to `write`, even across a split UTF-8 character. Pass
-+the history frame to `resetAndWrite` instead. It suspends the PTY reply callback
-+before cancelling any unfinished control sequence, resetting the grid and
-+parsing history, so an old cursor query cannot move the live shell's prompt. Use
-+`onData` for typing, composition and paste, which follow the prompt. Route focus
-+and mouse reports through `onReply` or `onBinary` so reading scrollback survives
-+a focus change.
-+
 +Alt Escape leaves the terminal. In legacy keyboard mode, leave Command and
 +unmapped Ctrl shortcuts to the browser. Preserve the extended encoding when a
 +program requests Kitty keys or modifyOtherKeys level 2. Ctrl+C interrupts even
@@ -166,9 +190,9 @@ index b04855b33c2f77efcf43b8666b74beb63823996f..99f7f3a70ad68e003b661c8869f02952
 +through the displayed canvas bounds, including during the gesture. After a
 +gesture the view nudges its origin onto the device pixel grid and uses
 +`image-rendering: pixelated` to avoid smoothing the resting bitmap.
-
+ 
  ## Browser view
-
+ 
 diff --git a/test/manual/ux/kit.py b/test/manual/ux/kit.py
 index 63c933c7c18da7aa60a5bcfff9a0380eb696185b..c56ac1c2c79c847fe20028021051f06e43761e98 100644
 --- a/test/manual/ux/kit.py
@@ -183,7 +207,7 @@ index 63c933c7c18da7aa60a5bcfff9a0380eb696185b..c56ac1c2c79c847fe20028021051f06e
    }
    return true;
 @@ -400,7 +400,7 @@ _BOARD_SAVED = """() => {
-
+ 
  _PTY_READY = """() => {
    const screens = [...document.querySelectorAll(
 -    '.board-view .window-slot[data-type=pty] .pty-view .xterm-screen'
@@ -192,7 +216,7 @@ index 63c933c7c18da7aa60a5bcfff9a0380eb696185b..c56ac1c2c79c847fe20028021051f06e
    return screens.some((el) => el.getBoundingClientRect().width > 0);
  }"""
 diff --git a/web/package-lock.json b/web/package-lock.json
-index e52a6c0ca59a980fd33776455b6e5104503b93b1..7b544ed5ec5883ba14defd57c99d2aa3d5192c31 100644
+index ea144050773131150e94e4a0053c5d51a1eee2b7..00d7e2b0273a1965b2214d79d2cfe3aa3ed0ec1c 100644
 --- a/web/package-lock.json
 +++ b/web/package-lock.json
 @@ -11,10 +11,6 @@
@@ -206,8 +230,8 @@ index e52a6c0ca59a980fd33776455b6e5104503b93b1..7b544ed5ec5883ba14defd57c99d2aa3
          "dompurify": "^3.5.1",
          "es-module-lexer": "3.0.5",
          "openapi-fetch": "^0.17.0",
-@@ -1258,33 +1254,6 @@
-       "integrity": "sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==",
+@@ -1295,33 +1291,6 @@
+       "integrity": "sha512-Xbfi8Fb8nlnv2fxnjYiTB2lBaeXxMK6v7n+mQsSAZ6F1I8GA8Bv5j01/rjIPswXU2tRL34ZdWBqMYDpGxPpNcA==",
        "license": "ISC"
      },
 -    "node_modules/@xterm/addon-fit": {
@@ -238,13 +262,13 @@ index e52a6c0ca59a980fd33776455b6e5104503b93b1..7b544ed5ec5883ba14defd57c99d2aa3
 -      ]
 -    },
      "node_modules/@xyflow/svelte": {
-       "version": "2.0.3",
-       "resolved": "https://registry.npmjs.org/@xyflow/svelte/-/svelte-2.0.3.tgz",
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/@xyflow/svelte/-/svelte-2.1.0.tgz",
 diff --git a/web/package.json b/web/package.json
-index fc71b988ce4de3d8eb4a26b03c42fafa4b0bee7e..2c3b776ea6c1e38b9396d174273b711c7ec1323d 100644
+index 3615b0f1709fae80d30aa0daadb13e39fb63a460..f7b26b00fcec373b83d7a27a65329e2d3c51061a 100644
 --- a/web/package.json
 +++ b/web/package.json
-@@ -32,10 +32,6 @@
+@@ -33,10 +33,6 @@
      "@pierre/highlights": "0.6.0",
      "@pierre/words": "0.3.0",
      "@tanstack/virtual-core": "3.19.17",
@@ -332,21 +356,17 @@ index 0000000000000000000000000000000000000000..2a03a2088d2475467c8a3861aa990dea
 +LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 +SOFTWARE.
-diff --git a/web/scripts/tests/runtime/ghostty.test.mjs b/web/scripts/tests/runtime/ghostty.test.mjs
+diff --git a/web/scripts/tests/runtime/ghostty.fixture.mjs b/web/scripts/tests/runtime/ghostty.fixture.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ed5785ae8be09ff5a4317970314494a9316efb2
+index 0000000000000000000000000000000000000000..26f72a4e35e9c3514ee21fb4ebcc137913d35c68
 --- /dev/null
-+++ b/web/scripts/tests/runtime/ghostty.test.mjs
-@@ -0,0 +1,246 @@
-+// Run the shipped VT core and its PTY callback together. A text mock can't
-+// catch a split code point or an old cursor report leaking into the shell.
-+import assert from 'node:assert/strict';
++++ b/web/scripts/tests/runtime/ghostty.fixture.mjs
+@@ -0,0 +1,39 @@
 +import { readFile } from 'node:fs/promises';
-+import test from 'node:test';
 +import { fileURLToPath } from 'node:url';
 +import { createServer } from 'vite';
 +
-+async function terminal(t) {
++export async function terminal(t) {
 +  const root = fileURLToPath(new URL('../../..', import.meta.url));
 +  const server = await createServer({
 +    root,
@@ -381,6 +401,17 @@ index 0000000000000000000000000000000000000000..1ed5785ae8be09ff5a4317970314494a
 +  t.after(() => term.dispose());
 +  return { term, theme, replies, server };
 +}
+diff --git a/web/scripts/tests/runtime/ghostty.test.mjs b/web/scripts/tests/runtime/ghostty.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..aec383f9493ad508e02d88e94d9002f59255bd0e
+--- /dev/null
++++ b/web/scripts/tests/runtime/ghostty.test.mjs
+@@ -0,0 +1,208 @@
++// Run the shipped VT core and its PTY callback together. A text mock can't
++// catch a split code point or an old cursor report leaking into the shell.
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { terminal } from './ghostty.fixture.mjs';
 +
 +test('binary replay replaces output silently, then live output resumes mid-character', async (t) => {
 +  const { term, theme, replies } = await terminal(t);
@@ -584,8 +615,72 @@ index 0000000000000000000000000000000000000000..1ed5785ae8be09ff5a4317970314494a
 +    true,
 +  );
 +});
+diff --git a/web/scripts/tests/runtime/terminal-echo.test.mjs b/web/scripts/tests/runtime/terminal-echo.test.mjs
+index 9ffa2c2b8156f5ec5f2816e8cabcd9c1b04a7134..6d92033b36c29dcea74275a43de8f5c720231e54 100644
+--- a/web/scripts/tests/runtime/terminal-echo.test.mjs
++++ b/web/scripts/tests/runtime/terminal-echo.test.mjs
+@@ -1,31 +1,32 @@
+ import assert from 'node:assert/strict';
+ import test from 'node:test';
+-import xterm from '@xterm/xterm';
+-import { TerminalEcho } from '../../../src/lib/runtime/xterm/echo.ts';
++import { terminal } from './ghostty.fixture.mjs';
++import { TerminalEcho } from '../../../src/lib/runtime/terminal-echo.ts';
+ 
+ const prompt = '\x1b[?2004h$ ';
+ 
+ async function shell(t) {
++  const { term } = await terminal(t);
+   let now = 0;
+   t.mock.method(performance, 'now', () => now);
+-  const terminal = new xterm.Terminal({ cols: 20, rows: 4 });
+-  let preview;
+-  const echo = new TerminalEcho(terminal, (value) => (preview = value));
+-  t.after(() => {
+-    echo.reset();
+-    terminal.dispose();
+-  });
++  let screen, preview;
++  const echo = new TerminalEcho(
++    () => term.echoScreen(screen),
++    (value) => (preview = value),
++  );
++  t.after(echo.reset);
+   function wait(ms) {
+     now += ms;
+   }
+   async function output(data, delay = 150) {
+     wait(delay);
+-    await new Promise((resolve) => terminal.write(data, resolve));
++    term.write(data);
++    screen = term.snapshot();
++    echo.reconcile();
+   }
+   await output(prompt);
+-  terminal.onData((text) => echo.input(text));
+   return {
+-    key: (text) => terminal.input(text, true),
++    key: (text) => echo.input(text),
+     output,
+     wait,
+     preview: () => preview,
+@@ -77,6 +78,14 @@ test('fast echoes and unconfirmed or masked input never draw a preview', async (
+   assert.equal(preview(), undefined);
+ });
+ 
++test('concealed cells do not confirm a run', async (t) => {
++  const { key, output, preview } = await shell(t);
++  key('a');
++  await output('\x1b[8ma\x1b[0m');
++  key('b');
++  assert.equal(preview(), undefined);
++});
++
+ test('neither a suggestion nor a disabled line editor confirms echo', async (t) => {
+   const { key, output, preview } = await shell(t);
+   await output('go\b\b');
 diff --git a/web/scripts/tests/runtime/terminal-theme.test.mjs b/web/scripts/tests/runtime/terminal-theme.test.mjs
-index bdc5ee1de50e881512863d20aa24f28f95f97ed9..7d0b4ecb21db8fe67f62dd3018609f9520c4eef8 100644
+index 398385bff8446c338e3bda9af082a0b2c3fa1709..7d0b4ecb21db8fe67f62dd3018609f9520c4eef8 100644
 --- a/web/scripts/tests/runtime/terminal-theme.test.mjs
 +++ b/web/scripts/tests/runtime/terminal-theme.test.mjs
 @@ -1,4 +1,4 @@
@@ -594,6 +689,15 @@ index bdc5ee1de50e881512863d20aa24f28f95f97ed9..7d0b4ecb21db8fe67f62dd3018609f95
  // ground goes unreadable on another: brightWhite on a light ground was. Check
  // every season by day and night against the contrast each colour promises.
  import assert from 'node:assert/strict';
+@@ -11,7 +11,7 @@ const load = async (path) =>
+   import(
+     `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8')).replace("'./transport'", JSON.stringify(import.meta.resolve('../../../src/lib/api/transport.ts')))).toString('base64')}`
+   );
+-const theme = await load('../../../src/lib/runtime/xterm/theme.ts');
++const theme = await load('../../../src/lib/runtime/terminal-theme.ts');
+ const prefsSource = await readFile(
+   new URL('../../../src/lib/ui/prefs.svelte.ts', import.meta.url),
+   'utf8',
 @@ -88,3 +88,22 @@ test('every terminal colour reads on its ground', () => {
      }
    }
@@ -674,10 +778,10 @@ index 0000000000000000000000000000000000000000..0254a8d1984ebf9ccc84bd0397c5e7cd
 +}
 diff --git a/web/src/lib/ghostty/core.ts b/web/src/lib/ghostty/core.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..07b17008f9c957364a2064e87d048318c1a90407
+index 0000000000000000000000000000000000000000..91efcaf76fd35e92bc4368dadbc4b21a0bddd188
 --- /dev/null
 +++ b/web/src/lib/ghostty/core.ts
-@@ -0,0 +1,1736 @@
+@@ -0,0 +1,1741 @@
 +import {
 +  ghosttyConsumedMods,
 +  ghosttyKeyForCode,
@@ -1393,6 +1497,11 @@ index 0000000000000000000000000000000000000000..07b17008f9c957364a2064e87d048318
 +  isMouseAnyEventTracking(): boolean {
 +    this.ensureActive();
 +    return this.modeEnabled(1003);
++  }
++
++  echoScreen(snapshot: GhosttySnapshot | null): GhosttySnapshot | undefined {
++    if (snapshot?.cursorVisible && this.modeEnabled(2004) && this.isViewportActive()
++      && !this.isAlternateScreen() && !this.isMouseTracking()) return snapshot;
 +  }
 +
 +  isSynchronizedOutput(): boolean {
@@ -29302,10 +29411,11 @@ index 0000000000000000000000000000000000000000..d2a1e8e4af7bbe0619418586272240f3
 +}
 diff --git a/web/src/lib/ghostty/surface.ts b/web/src/lib/ghostty/surface.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3809cdffc
+index 0000000000000000000000000000000000000000..26196201eaf4ab2fbceace8cefdf8bbb58311050
 --- /dev/null
 +++ b/web/src/lib/ghostty/surface.ts
-@@ -0,0 +1,2920 @@
+@@ -0,0 +1,2971 @@
++import { TerminalEcho, type Preview } from "../runtime/terminal-echo";
 +import { resolveEventKeys, isMacPlatform } from "./keybindings";
 +import {
 +  countThreadSearchOccurrences,
@@ -30100,13 +30210,23 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +  private inputLeft = -1;
 +  private inputTop = -1;
 +
++  private readonly accessibleOutput: HTMLPreElement;
++  private readonly accessibleLine: HTMLDivElement;
++  private readonly lineAnnouncement: HTMLDivElement;
++  private readonly stopObservingI18n: () => void;
++  private readonly echoLayer = document.createElement("div");
++  readonly echo = new TerminalEcho(
++    () => this.visible && this.focused ? this.core.echoScreen(this.snapshot) : undefined,
++    (preview) => this.paintEcho(preview),
++  );
++
 +  private constructor(
 +    mount: HTMLElement,
 +    canvas: HTMLCanvasElement,
 +    input: HTMLTextAreaElement,
-+    private readonly accessibleOutput: HTMLPreElement,
-+    private readonly accessibleLine: HTMLDivElement,
-+    private readonly lineAnnouncement: HTMLDivElement,
++    accessibleOutput: HTMLPreElement,
++    accessibleLine: HTMLDivElement,
++    lineAnnouncement: HTMLDivElement,
 +    scrollbar: HTMLDivElement,
 +    scrollbarThumb: HTMLDivElement,
 +    context: CanvasRenderingContext2D,
@@ -30114,8 +30234,14 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +    metrics: GhosttyCellMetrics,
 +    fontFamily: string,
 +    options: GhosttyTerminalSurfaceOptions,
-+    private readonly stopObservingI18n: () => void,
++    stopObservingI18n: () => void,
 +  ) {
++    this.accessibleOutput = accessibleOutput;
++    this.accessibleLine = accessibleLine;
++    this.lineAnnouncement = lineAnnouncement;
++    this.stopObservingI18n = stopObservingI18n;
++    this.echoLayer.className = "pty-echo";
++    this.echoLayer.setAttribute("aria-hidden", "true");
 +    this.mount = mount;
 +    this.view = mount.ownerDocument.defaultView ?? window;
 +    this.canvas = canvas;
@@ -30274,6 +30400,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +    this.forceFullRender = true;
 +    this.scrollbarDirty = true;
 +    if (!visible) {
++      this.echo.reset();
 +      this.cancelPendingPaste();
 +      if (this.composing) this.input.style.opacity = "0";
 +      this.linkActivationRequestId += 1;
@@ -30289,6 +30416,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +  write(data: string | Uint8Array): void {
 +    if (this.disposed) return;
 +    this.findCache = null;
++    if (typeof data === "string" ? data.includes("\n") : data.includes(10)) this.echo.reset();
 +    this.core.write(
 +      data,
 +      this.synchronizedRenderTimer === null
@@ -30309,6 +30437,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +    this.wheelTarget = null;
 +    this.findCache = null;
 +    this.clearSelection({ source: "output" });
++    this.echo.reset();
 +    this.core.resetAndWrite(data);
 +    this.synchronizeMouseTrackingState();
 +    this.cursorOn = true;
@@ -30370,6 +30499,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +    this.metrics = measureGhosttyCell(this.context, this.fontSize, this.fontFamily);
 +    if (this.composing) this.sizeComposition();
 +    this.findCache = null;
++    this.echo.reset();
 +    this.core.resize(this.cols, this.rows, this.metrics.width, this.metrics.height);
 +    this.inputLeft = -1;
 +    this.inputTop = -1;
@@ -30486,6 +30616,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +    this.cols = cols;
 +    this.rows = rows;
 +    this.findCache = null;
++    this.echo.reset();
 +    this.core.resize(cols, rows, this.metrics.width, this.metrics.height);
 +    this.forceFullRender = true;
 +    this.scrollbarDirty = true;
@@ -30686,6 +30817,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +  }
 +
 +  scrollToBottom(): void {
++    this.echo.reset();
 +    this.core.scrollToBottom();
 +    this.forceFullRender = true;
 +    this.scrollbarDirty = true;
@@ -30702,6 +30834,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +
 +  dispose(): void {
 +    if (this.disposed) return;
++    this.echo.reset();
 +    this.disposed = true;
 +    this.clearHoveredLink();
 +    this.stopObservingResize();
@@ -30933,6 +31066,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +  private readonly onBlur = () => {
 +    this.restoreInput();
 +    if (this.composing) this.input.style.opacity = "0";
++    this.echo.reset();
 +    this.setFocused(false);
 +    this.cancelPendingPaste();
 +    this.refreshHoveredLink();
@@ -31070,7 +31204,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +  private sizeComposition(): void {
 +    const style = this.input.style;
 +    style.font = `${this.fontSize}px/${this.metrics.height}px ${this.fontFamily}`;
-+    if (style.fieldSizing === "content") {
++    if (style.getPropertyValue("field-sizing") === "content") {
 +      style.width = "auto";
 +      return;
 +    }
@@ -31102,7 +31236,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +  private readonly onInput = (event: Event) => {
 +    const inputEvent = event as InputEvent;
 +    if (this.composing) {
-+      if (this.input.style.fieldSizing !== "content") this.sizeComposition();
++      if (this.input.style.getPropertyValue("field-sizing") !== "content") this.sizeComposition();
 +      return;
 +    }
 +    if (inputEvent.isComposing) return;
@@ -31792,6 +31926,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +      this.scrollbarState = { ...state, offset };
 +    }
 +    if (delta === 0) return;
++    this.echo.reset();
 +    this.core.scroll(delta);
 +    this.forceFullRender = true;
 +    this.scrollbarDirty = true;
@@ -31953,6 +32088,7 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +        ? { selectionBackground: this.theme.selectionBackground }
 +        : {}),
 +    });
++    this.echo.reconcile();
 +    this.positionInput();
 +    this.syncInputMirror(this.snapshot);
 +    this.renderedCursorY =
@@ -31988,6 +32124,30 @@ index 0000000000000000000000000000000000000000..ccbabb021e66744054c85a46c55160f3
 +      cursorVisible: snapshot.cursorVisible,
 +      reducedMotion: this.reducedMotionMedia?.matches ?? false,
 +    });
++  }
++
++  private paintEcho(change?: Preview): void {
++    const layer = this.echoLayer;
++    if (!change) {
++      layer.remove();
++      layer.replaceChildren();
++      return;
++    }
++    const { column, row, text, width } = change;
++    const style = layer.style;
++    style.left = `${CONTENT_PADDING + column * this.metrics.width}px`;
++    style.top = `${this.originY + row * this.metrics.height}px`;
++    style.width = `${width * this.metrics.width}px`;
++    style.height = `${this.metrics.height}px`;
++    style.font = `${this.fontSize}px ${this.fontFamily}`;
++    style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
++    style.setProperty("--caret", `${(text.length * 100) / width}%`);
++    layer.replaceChildren(...Array.from(text, (char) => {
++      const cell = document.createElement("span");
++      cell.textContent = char;
++      return cell;
++    }));
++    if (!layer.parentNode) this.mount.append(layer);
 +  }
 +
 +  private positionInput(): void {
@@ -38576,21 +38736,161 @@ fTvAerWEdlt5TgKt0)qmh0+Rx>Ktn@A0|PezVErJP
 literal 0
 HcmV?d00001
 
-diff --git a/web/src/lib/runtime/terminal-theme.ts b/web/src/lib/runtime/terminal-theme.ts
-index a761fc580c80b367fd47cc8cda1d835753f11d34..9af6281051c6c87d494b4d9c478a70b617924d20 100644
---- a/web/src/lib/runtime/terminal-theme.ts
+diff --git a/web/src/lib/runtime/xterm/echo.ts b/web/src/lib/runtime/terminal-echo.ts
+similarity index 69%
+rename from web/src/lib/runtime/xterm/echo.ts
+rename to web/src/lib/runtime/terminal-echo.ts
+index 8a70128de5b8bc52efbf67e5fd2679a2eaecc453..b895d0ddd4bda4c6bf1d100e621ca66cb9b9e1e7 100644
+--- a/web/src/lib/runtime/xterm/echo.ts
++++ b/web/src/lib/runtime/terminal-echo.ts
+@@ -1,4 +1,4 @@
+-import type { Terminal } from '@xterm/xterm';
++import type { GhosttySnapshot } from '../ghostty/core';
+ 
+ const MAX_PENDING = 64;
+ const RESPONSE_TIMEOUT = 1200;
+@@ -16,8 +16,8 @@ interface Line {
+   pending: Step[];
+ }
+ 
+-/** A temporary cover for the cells that differ from xterm's buffer. */
+-interface Preview {
++/** A temporary cover for the cells that differ from the terminal buffer. */
++export interface Preview {
+   column: number;
+   row: number;
+   text: string;
+@@ -32,17 +32,15 @@ export class TerminalEcho {
+   #slow = false;
+   #timer?: ReturnType<typeof setTimeout>;
+   #expires = 0;
+-  #terminal: Terminal;
++  #screen: () => GhosttySnapshot | undefined;
+   #paint: (preview?: Preview) => void;
+ 
+-  constructor(terminal: Terminal, paint: (preview?: Preview) => void) {
+-    this.#terminal = terminal;
++  constructor(
++    screen: () => GhosttySnapshot | undefined,
++    paint: (preview?: Preview) => void,
++  ) {
++    this.#screen = screen;
+     this.#paint = paint;
+-    terminal.onWriteParsed(() => this.#reconcile());
+-    terminal.onLineFeed(this.reset);
+-    terminal.onResize(this.reset);
+-    terminal.onScroll(this.reset);
+-    terminal.onSelectionChange(this.reset);
+   }
+ 
+   reset = () => {
+@@ -52,31 +50,17 @@ export class TerminalEcho {
+     this.#paint();
+   };
+ 
+-  #screen() {
+-    const { buffer, modes } = this.#terminal;
+-    const screen = buffer.active;
+-    if (
+-      screen.type !== 'normal' ||
+-      screen.viewportY !== screen.baseY ||
+-      !modes.bracketedPasteMode ||
+-      modes.mouseTrackingMode !== 'none'
+-    )
+-      return;
+-    return screen;
+-  }
+-
+   input(key: string) {
+     if (this.#line && performance.now() >= this.#expires) this.reset();
+     const erase = key === '\x7f' || key === '\b';
+     if (!erase && !/^[ -~]$/.test(key)) return this.reset();
+     const screen = this.#screen();
+     if (!screen) return this.reset();
+-    const row = screen.baseY + screen.cursorY;
++    const row = screen.cursorY;
+     if (!this.#line) {
+       // In the middle of a line only the shell knows which cells to shift.
+-      const cell = screen.getLine(row)?.getCell(screen.cursorX);
+-      if (erase || key === '*' || key === ' ' || !cell || cell.getChars())
+-        return;
++      const cell = screen.rowData[row]?.cells[screen.cursorX];
++      if (erase || key === '*' || key === ' ' || !cell || cell.text) return;
+       this.#line = { row, start: screen.cursorX, confirmed: '', pending: [] };
+     }
+     const { start, confirmed, pending } = this.#line;
+@@ -84,7 +68,7 @@ export class TerminalEcho {
+     if (
+       row !== this.#line.row ||
+       pending.length >= MAX_PENDING ||
+-      (erase ? !before : start + before.length >= this.#terminal.cols - 1)
++      (erase ? !before : start + before.length >= screen.cols - 1)
+     ) {
+       return this.reset();
+     }
+@@ -93,21 +77,17 @@ export class TerminalEcho {
+     this.#update(this.#line);
+   }
+ 
+-  #reconcile() {
++  reconcile() {
+     if (!this.#line) return;
+     if (performance.now() >= this.#expires) return this.reset();
+     const { row, start, confirmed, pending } = this.#line;
+     const screen = this.#screen();
+-    if (
+-      !screen ||
+-      screen.baseY + screen.cursorY !== row ||
+-      screen.cursorX < start
+-    ) {
++    if (!screen || screen.cursorY !== row || screen.cursorX < start) {
+       return this.reset();
+     }
+-    const text = screen
+-      .getLine(row)
+-      ?.translateToString(false, start, screen.cursorX);
++    const cells = screen.rowData[row].cells.slice(start, screen.cursorX);
++    if (cells.some((cell) => cell.invisible)) return this.reset();
++    const text = cells.map((cell) => cell.text || ' ').join('');
+     if (text === confirmed) return;
+     // A single parse can contain several echoes, or a whole prompt redraw.
+     const index = pending.findIndex((step) => step.text === text);
+@@ -122,7 +102,7 @@ export class TerminalEcho {
+     this.#update(this.#line);
+   }
+ 
+-  #update({ start, confirmed, pending }: Line) {
++  #update({ row, start, confirmed, pending }: Line) {
+     clearTimeout(this.#timer);
+     // Never let more typing extend the lifetime of an unanswered prediction.
+     const now = performance.now();
+@@ -138,7 +118,7 @@ export class TerminalEcho {
+     while (same < confirmed.length && confirmed[same] === next[same]) same++;
+     this.#paint({
+       column: start + same,
+-      row: this.#terminal.buffer.active.cursorY,
++      row,
+       text: next.slice(same),
+       width: Math.max(confirmed.length, next.length) - same,
+     });
+diff --git a/web/src/lib/runtime/xterm/theme.ts b/web/src/lib/runtime/terminal-theme.ts
+similarity index 76%
+rename from web/src/lib/runtime/xterm/theme.ts
+rename to web/src/lib/runtime/terminal-theme.ts
+index ab2426e5d373f966aa9c608e91cf0c3e8f2462f9..cf5fb7ce80e35888bfdc4f2fa3a590ceffa602df 100644
+--- a/web/src/lib/runtime/xterm/theme.ts
 +++ b/web/src/lib/runtime/terminal-theme.ts
-@@ -1,6 +1,8 @@
+@@ -1,7 +1,9 @@
 -// The web terminal's colours: xterm's sixteen ANSI colours derived from the
 +// The web terminal's colours: sixteen ANSI colours derived from the
  // client's palette, each readable on the terminal's ground. Pure, so
--// web/scripts/terminal-theme.test.mjs can check every season by day and night.
-+// web/scripts/tests/runtime/terminal-theme.test.mjs can check every season by day and night.
-+
+ // the theme tests can check every season by day and night.
+ 
 +import type { GhosttyColor, GhosttyTheme } from '../ghostty/core';
-
++
  export type Rgb = [number, number, number];
-
+ 
+ /** The colours the terminal is built from, resolved to hex. */
 @@ -18,10 +20,7 @@ export interface TerminalColors {
    background: string;
    foreground: string;
@@ -38701,6 +39001,19 @@ index a761fc580c80b367fd47cc8cda1d835753f11d34..9af6281051c6c87d494b4d9c478a70b6
 +    textColor,
 +  };
 +}
+diff --git a/web/src/lib/runtime/terminals.svelte.ts b/web/src/lib/runtime/terminals.svelte.ts
+index 0ca10ad04aee40ab52697ab9aff4c15f749d72a3..5528e088619387579efa78eccb10aa711c3ff6fd 100644
+--- a/web/src/lib/runtime/terminals.svelte.ts
++++ b/web/src/lib/runtime/terminals.svelte.ts
+@@ -55,7 +55,7 @@ export class PtyClient {
+     this.#restartNext = options.restart ?? false;
+   }
+ 
+-  /** Pass `parsed` to xterm's write callback. Replay never earns credit. */
++  /** Call `parsed` after the live write is parsed. Replay never earns credit. */
+   onOutput(callback: OutputHandler) {
+     this.#onOutput = callback;
+   }
 diff --git a/web/src/lib/tiles/BoardView.svelte b/web/src/lib/tiles/BoardView.svelte
 index b3e57768f9e1f15afd17efdeab3b932efadc2286..7b1173bbf9ad8ba74555080326f3cb9529d23ff2 100644
 --- a/web/src/lib/tiles/BoardView.svelte
@@ -38715,10 +39028,10 @@ index b3e57768f9e1f15afd17efdeab3b932efadc2286..7b1173bbf9ad8ba74555080326f3cb95
      )
        return false;
 diff --git a/web/src/lib/views/PtyView.svelte b/web/src/lib/views/PtyView.svelte
-index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40859dde1c 100644
+index bd4c2770c8f79de07806ad1a10bfbf7092ad5e91..65f879e4e5082b8e94e65767db4f3e233000c4a8 100644
 --- a/web/src/lib/views/PtyView.svelte
 +++ b/web/src/lib/views/PtyView.svelte
-@@ -1,20 +1,19 @@
+@@ -1,22 +1,19 @@
 +<script lang="ts" module>
 +  import { trackKeyboardLayout } from '../ghostty/keyboardLayout';
 +  let mounted = 0;
@@ -38737,19 +39050,21 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +  import Dialog from '../ui/parts/Dialog.svelte';
    import { windowBoard } from '../board/boards.svelte';
    import { PtyClient, type TerminalReady } from '../runtime/terminals.svelte';
+-  import { TerminalEcho } from '../runtime/xterm/echo';
    import { prefs } from '../ui/prefs.svelte';
+-  import { clock, motion } from '../transcript/live.svelte';
    import { fontStack } from '../ui/foundation/fonts';
    import { option } from '../ui/keys';
 -  import {
 -    MINIMUM_CONTRAST,
 -    terminalColors,
 -    toHex,
--  } from '../runtime/terminal-theme';
+-  } from '../runtime/xterm/theme';
 +  import { ghosttyTheme, toHex } from '../runtime/terminal-theme';
    import Icon from '../ui/foundation/Icon.svelte';
    import Button from '../ui/parts/Button.svelte';
-
-@@ -29,35 +28,30 @@
+ 
+@@ -31,35 +28,30 @@
      terminalId: string;
      cwd?: string;
      sessionId?: string;
@@ -38759,7 +39074,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
      onready?: (ready: TerminalReady) => void;
      onexit?: (code: number) => void;
    } = $props();
-
+ 
    const FONT_SIZE = 13;
 -  // The system's monospace, not the app's Paper Mono: prompts draw powerline,
 -  // nerd-font and braille glyphs that Paper Mono lacks.
@@ -38773,7 +39088,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
    );
 -  /** How long the zoom holds still before the text is drawn at it. */
    const SETTLE = 150;
-
+ 
 -  // A zoomed canvas is a stretched bitmap, so the terminal is drawn at the
 -  // zoom it is shown at, in a box that many times larger scaled back down.
 -  // Mid-pinch the old bitmap stretches; once the zoom holds still the font
@@ -38791,14 +39106,51 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +    }, SETTLE);
      return () => clearTimeout(timer);
    });
-
-@@ -96,17 +90,14 @@
+ 
+@@ -98,54 +90,14 @@
      };
    });
-
+ 
 -  let term: Terminal | null = null;
 -  let fitAddon: FitAddon | null = null;
 -  let client: PtyClient | null = null;
+-  let echo: TerminalEcho | undefined;
+-
+-  function localEcho(terminal: Terminal) {
+-    const screen = terminal.element?.querySelector('.xterm-screen');
+-    if (!screen) return;
+-    const layer = document.createElement('div');
+-    layer.className = 'pty-echo';
+-    layer.setAttribute('aria-hidden', 'true');
+-    const preview = new TerminalEcho(terminal, (change) => {
+-      if (!change) {
+-        if (!layer.parentNode) return;
+-        layer.remove();
+-        layer.replaceChildren();
+-        return;
+-      }
+-      const { column, row, text, width } = change;
+-      const { fontSize, fontFamily } = terminal.options;
+-      const style = layer.style;
+-      style.left = `${(column * 100) / terminal.cols}%`;
+-      style.top = `${(row * 100) / terminal.rows}%`;
+-      style.width = `${(width * 100) / terminal.cols}%`;
+-      style.height = `${100 / terminal.rows}%`;
+-      style.font = `${fontSize}px ${fontFamily}`;
+-      style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
+-      style.setProperty('--caret', `${(text.length * 100) / width}%`);
+-      layer.replaceChildren(
+-        ...Array.from(text, (char) => {
+-          const cell = document.createElement('span');
+-          cell.textContent = char;
+-          return cell;
+-        }),
+-      );
+-      if (!layer.parentNode) screen.append(layer);
+-    });
+-    terminal.textarea?.addEventListener('blur', preview.reset);
+-    return preview;
+-  }
 -
 +  let term = $state.raw<GhosttyTerminalSurface>();
 +  let client = $state.raw<PtyClient>();
@@ -38812,10 +39164,10 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +  let failure = $state('');
 +  let pendingLink = $state('');
 +  const error = $derived(failure || client?.error);
-
+ 
    // The client's colours are color-mix() expressions; a probe's computed colour
    // painted on a 1×1 canvas gives the hex the contrast maths needs.
-@@ -135,8 +126,8 @@
+@@ -174,8 +126,8 @@
        '--success',
        '--danger',
      ]);
@@ -38826,10 +39178,10 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
        mode: prefs.resolved,
        background,
        foreground,
-@@ -146,215 +137,155 @@
+@@ -185,241 +137,165 @@
      });
    }
-
+ 
 -  function applyTheme() {
 -    if (!term || !container) return;
 -    const theme = resolveTheme();
@@ -38863,15 +39215,28 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -    } catch {}
 -  }
 -
+-  const blink = untrack(() => prefs.blinkCursor);
+-  let dom = $state(false);
+-  let focused = $state(false);
+-  const blinking = $derived(dom && focused && blink && !motion.reduced);
+-  $effect(() => {
+-    if (blinking) return clock.use();
+-  });
+-
 -  // A WebGL context the browser takes back (Chrome keeps sixteen per page and
 -  // drops the oldest) leaves the terminal on the DOM renderer, as does a
 -  // browser without WebGL2.
 -  function drawWithWebgl(terminal: Terminal) {
 -    try {
 -      const webgl = new WebglAddon();
--      webgl.onContextLoss(() => webgl.dispose());
+-      webgl.onContextLoss(() => {
+-        webgl.dispose();
+-        dom = true;
+-      });
 -      terminal.loadAddon(webgl);
--    } catch {}
+-    } catch {
+-      dom = true;
+-    }
 -  }
 -
    export function restart() {
@@ -38879,6 +39244,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +    if (!term || !client) return;
      exitCode = null;
 -    running = true;
+-    echo?.reset();
 -    term?.reset();
 +    term.resetAndWrite('');
      client.restart(cols, rows);
@@ -38890,24 +39256,27 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -    client?.reconnect();
 +    term.focus();
    }
-
+ 
    export function clear() {
+-    echo?.reset();
      term?.clear();
 +    term?.focus();
    }
-
+ 
    export function interrupt() {
+-    echo?.reset();
++    term?.echo.reset();
      client?.signal('SIGINT');
 +    term?.focus();
    }
-
+ 
 -  onMount(() => {
 -    if (!container) return;
 -
 -    client = new PtyClient(terminalId, { cwd, sessionId, cols: 80, rows: 24 });
 -
 -    const terminal = new Terminal({
--      cursorBlink: prefs.blinkCursor,
+-      cursorBlink: blink,
 -      cursorStyle: 'bar',
 -      cursorWidth: 2,
 -      fontFamily,
@@ -38924,7 +39293,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +    if (failure) attempt++;
 +    else client?.reconnect();
 +  }
-
+ 
 -    const fit = new FitAddon();
 -    fitAddon = fit;
 -    terminal.loadAddon(fit);
@@ -38935,7 +39304,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +      if (--mounted === 0) stopKeyboardTracking();
 +    };
 +  });
-
+ 
 -    // Opened once its font has loaded (or FONT_WAIT has passed), so the
 -    // first cell measure is the font's own and nothing reflows after.
 +  $effect(() => {
@@ -38955,6 +39324,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -      if (gone) return false;
 -      terminal.open(host);
 -      drawWithWebgl(terminal);
+-      echo = localEcho(terminal);
 -      applyTheme();
 -      return true;
 -    });
@@ -38973,25 +39343,31 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -    let replaying = false;
 -
 -    terminal.onData((data) => {
--      if (!replaying) client?.sendInput(data);
+-      if (replaying) return;
+-      client?.sendInput(data);
+-      if (client?.connected && document.activeElement === terminal.textarea)
+-        echo?.input(data);
 -    });
 -
 -    terminal.onBinary((data) => {
+-      echo?.reset();
 -      if (!replaying)
 -        client?.sendInput(
 -          new Uint8Array(data.split('').map((c) => c.charCodeAt(0))),
 -        );
 -    });
 -
--    client.onOutput((chunk, replay) => {
--      if (!replay) return terminal.write(chunk);
+-    client.onOutput((chunk, replay, parsed) => {
+-      if (!replay) return terminal.write(chunk, parsed);
 -      // A reconnect replays everything again; on top of what is shown it would repeat.
+-      echo?.reset();
 -      terminal.reset();
 -      replaying = true;
 -      terminal.write(chunk, () => (replaying = false));
 -    });
 -
 -    client.onExit((code) => {
+-      echo?.reset();
 -      running = false;
 -      exitCode = code;
 -      onexit?.(code);
@@ -39000,7 +39376,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +    let observer: IntersectionObserver | undefined;
 +    failure = '';
 +    exitCode = null;
-
+ 
 -    // After the first fit, so the shell starts at the size it is shown at.
 -    void opened.then((open) => {
 -      if (!open) return;
@@ -39021,17 +39397,22 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +        onData(data) {
 +          if (surface && !surface.isAtBottom()) surface.scrollToBottom();
 +          pty.sendInput(data);
++          if (pty.connected) surface?.echo.input(data);
 +        },
 +        onReply: (data) => pty.sendInput(data),
-+        onBinary: (bytes) =>
-+          pty.sendInput(Uint8Array.from(bytes, (c) => c.charCodeAt(0))),
++        onBinary(bytes) {
++          surface?.echo.reset();
++          pty.sendInput(Uint8Array.from(bytes, (c) => c.charCodeAt(0)));
++        },
 +        onResize: (width, height) => {
 +          if (gone) return;
 +          cols = width;
 +          rows = height;
 +          pty.resize(cols, rows);
 +        },
-+        onSelectionChange() {},
++        onSelectionChange() {
++          surface?.echo.reset();
++        },
 +        beforeKey(event) {
 +          if (event.key !== 'Escape' || !event.altKey)
 +            return !event.defaultPrevented;
@@ -39060,12 +39441,15 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +        return;
 +      }
 +      surface = term = terminal;
-+      pty.onOutput((chunk, replay) => {
++      pty.onOutput((chunk, replay, parsed) => {
 +        // A replay replaces the screen and must not answer old cursor queries.
-+        if (replay) terminal.resetAndWrite(chunk);
-+        else terminal.write(chunk);
++        if (replay) return terminal.resetAndWrite(chunk);
++        terminal.write(chunk);
++        // Ghostty parses synchronously, even when painting is suspended.
++        parsed?.();
 +      });
 +      pty.onExit((code) => {
++        terminal.echo.reset();
 +        exitCode = code;
 +        onexit?.(code);
 +      });
@@ -39097,6 +39481,8 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -      document.fonts.removeEventListener('loadingdone', remeasure);
 -      observer.disconnect();
 -      client?.dispose();
+-      echo?.reset();
+-      echo = undefined;
 -      terminal.dispose();
 -      term = null;
 -      fitAddon = null;
@@ -39109,7 +39495,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +      client = undefined;
      };
    });
-
+ 
 -  // Follow client state reactively
 -  $effect(() => {
 -    if (!client) return;
@@ -39120,6 +39506,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -      if (client.ready.exit_code !== null) exitCode = client.ready.exit_code;
 -      onready?.(client.ready);
 -    }
+-    if (!client.connected || client.error) echo?.reset();
 -    error = client.error;
 -  });
 -
@@ -39129,8 +39516,9 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -    term.options.fontSize = size;
 -    fitTerminal();
 +    if (client?.ready) onready?.(client.ready);
++    if (!client?.connected || client.error) term?.echo.reset();
    });
-
+ 
 -  // A family added through the picker lands in sources once its faces are
 -  // registered, already loaded, so no 'loadingdone' follows: measure then too.
    $effect(() => {
@@ -39141,7 +39529,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -    void loadFonts().then(remeasure);
 +    void term?.setFont({ size: FONT_SIZE, family: fontFamily });
    });
-
+ 
 -  // Follow theme changes
    $effect(() => {
 -    prefs.resolved;
@@ -39157,8 +39545,13 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
      return () => cancelAnimationFrame(frame);
    });
  </script>
-@@ -365,10 +296,10 @@
+@@ -428,15 +304,12 @@
+   <div class="terminal-container">
+     <div
        class="screen"
+-      class:blinkOff={blinking && clock.tick % 2 === 1}
+-      onfocusin={() => (focused = true)}
+-      onfocusout={() => (focused = false)}
        class:settled={drawn === zoom}
        bind:this={container}
 -      style:--zoom={drawn}
@@ -39171,11 +39564,11 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +        : undefined}
      ></div>
    </div>
-
-@@ -380,7 +311,32 @@
+ 
+@@ -448,7 +321,32 @@
      </div>
    {/if}
-
+ 
 -  {#if !running && exitCode !== null}
 +  {#if pendingLink}
 +    <Dialog
@@ -39206,8 +39599,8 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
      <div class="banner exit-banner" role="status">
        <Icon name="info" />
        <span class="body">process exited (code {exitCode})</span>
-@@ -448,34 +404,36 @@
-
+@@ -516,53 +414,39 @@
+ 
    .screen {
      position: absolute;
 -    top: 0;
@@ -39216,21 +39609,37 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 -    height: calc(100% * var(--zoom));
 -    transform-origin: 0 0;
 +    inset: var(--space-4) var(--space-5);
-+  }
-+
+   }
+ 
+-  /* Window zoom and its undoing multiply to a hair off 1 at most zooms, and a
+-     smoothed bitmap blurs at that; at rest each pixel is copied instead. */
+-  .screen.settled :global(canvas) {
+-    image-rendering: pixelated;
 +  .screen :global(canvas) {
 +    display: block;
 +    width: 100%;
 +    height: 100%;
 +    cursor: text;
    }
-
--  /* Window zoom and its undoing multiply to a hair off 1 at most zooms, and a
--     smoothed bitmap blurs at that; at rest each pixel is copied instead. */
-   .screen.settled :global(canvas) {
-     image-rendering: pixelated;
+ 
+-  /* Chrome samples xterm's step-end animation on every frame. Only change
+-     the cursor paint on a clock tick, not the text or the cell dimensions. */
+-  .screen :global(.xterm-cursor-blink) {
+-    animation: none !important;
+-  }
+-  .screen.blinkOff :global(.xterm-cursor-blink.xterm-cursor-bar) {
+-    box-shadow: none !important;
+-  }
+-  .screen.blinkOff :global(.xterm-cursor-blink.xterm-cursor-underline) {
+-    border-bottom-color: transparent !important;
+-  }
+-  .screen.blinkOff :global(.xterm-cursor-blink.xterm-cursor-block) {
+-    background-color: inherit !important;
+-    color: inherit !important;
++  .screen.settled :global(canvas) {
++    image-rendering: pixelated;
    }
-
+ 
 -  .terminal-container :global(.xterm) {
 +  .screen :global([role='scrollbar']) {
      position: absolute;
@@ -39240,7 +39649,7 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +    width: var(--space-4);
 +    touch-action: none;
    }
-
+ 
 -  .pty-view :global(.xterm .xterm-viewport) {
 -    background-color: transparent !important;
 -    scrollbar-width: thin;
@@ -39251,12 +39660,16 @@ index 31df1a5e7d070568e83bef0110ba951e98aa486d..29689856696665950d08687130996a40
 +    border-radius: var(--r-full);
 +    background: var(--edge);
    }
-
+ 
 -  .pty-view :global(.xterm .xterm-screen) {
 -    /* crisp text rendering */
 -    -webkit-font-smoothing: subpixel-antialiased;
 +  .screen :global([role='scrollbar']:is(:hover, :focus-visible) > div) {
 +    background: var(--muted);
    }
-
-   /* What happened to the shell, floating over its screen as the artifact's toast. */
+ 
+-  /* The overlay shares xterm's cell grid and never enters selection or scrollback. */
++  /* The overlay shares Ghostty's cell grid and never enters selection or scrollback. */
+   .pty-view :global(.pty-echo) {
+     position: absolute;
+     z-index: 8;

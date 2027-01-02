@@ -36,6 +36,7 @@
 
     # DevOps / VCS / code quality
     gh
+    (callPackage ../../../../pkgs/tg/package.nix { })
     google-cloud-sdk
     just
     jujutsu

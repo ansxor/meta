@@ -1,0 +1,108 @@
+Adapt Wine 11.13's mouse-in-pointer tracking (wine-mirror/wine 2448865d5b84
+and 564cae8afa39) to the 11.0 user32 callback boundary. This keeps the
+shipped win32u, wineserver and Steam Runtime ABI together. Wine 11.0 sends
+mouse pointer id 1 synchronously before delivering the legacy mouse event.
+
+--- a/dlls/user32/user_private.h
++++ b/dlls/user32/user_private.h
+@@ -40,7 +40,10 @@
+ struct wm_char_mapping_data
+ {
+     BYTE lead_byte[WMCHAR_MAP_COUNT];
+     MSG  get_msg;
++    POINTER_INFO mouse;
+ };
++
++extern void update_mouse_pointer( const struct win_proc_params *params );
+ 
+ extern HMODULE user32_module;
+--- a/dlls/user32/winproc.c
++++ b/dlls/user32/winproc.c
+@@ -824,5 +824,8 @@
+     }
+ 
++    if (params->msg >= WM_POINTERUPDATE && params->msg <= WM_POINTERUP &&
++        GET_POINTERID_WPARAM( params->wparam ) == 1)
++        update_mouse_pointer( params );
+     result = dispatch_win_proc_params( params );
+ 
+     if (packed_size)
+--- a/dlls/user32/misc.c
++++ b/dlls/user32/misc.c
+@@ -528,7 +528,0 @@
+-BOOL WINAPI GetPointerInfo(UINT32 id, POINTER_INFO *info)
+-{
+-    FIXME("(%d %p): stub\n", id, info);
+-
+-    SetLastError(ERROR_INVALID_PARAMETER);
+-    return FALSE;
+-}
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -49,5 +49,66 @@
+     return (struct wm_char_mapping_data *)(UINT_PTR)NtUserGetThreadInfo()->wmchar_data;
+ }
+ 
++void update_mouse_pointer( const struct win_proc_params *params )
++{
++    static LONG frame;
++    struct wm_char_mapping_data *data = get_wmchar_data();
++    POINTER_FLAGS flags = HIWORD( params->wparam ), changed;
++    POINT pt = { (SHORT)LOWORD( params->lparam ), (SHORT)HIWORD( params->lparam ) };
++    UINT dpi = GetDpiForSystem();
++    LARGE_INTEGER counter;
++    POINTER_INFO *info;
++    unsigned int i;
++
++    if (!data)
++    {
++        if (!(data = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*data) ))) return;
++        NtUserGetThreadInfo()->wmchar_data = (UINT_PTR)data;
++    }
++    info = &data->mouse;
++    changed = info->pointerFlags ^ flags;
++    switch (params->msg)
++    {
++    case WM_POINTERUPDATE: flags |= POINTER_FLAG_UPDATE; break;
++    case WM_POINTERDOWN: flags |= POINTER_FLAG_DOWN; break;
++    case WM_POINTERUP: flags |= POINTER_FLAG_UP; break;
++    }
++    QueryPerformanceCounter( &counter );
++    info->pointerType = PT_MOUSE;
++    info->pointerId = 1;
++    info->frameId = InterlockedIncrement( &frame );
++    info->pointerFlags = flags;
++    info->sourceDevice = INVALID_HANDLE_VALUE;
++    info->hwndTarget = params->hwnd;
++    info->ptPixelLocation = info->ptPixelLocationRaw = pt;
++    info->ptHimetricLocation.x = pt.x * 2540 / dpi;
++    info->ptHimetricLocation.y = pt.y * 2540 / dpi;
++    info->ptHimetricLocationRaw = info->ptHimetricLocation;
++    info->dwTime = GetMessageTime();
++    info->historyCount = 1;
++    info->PerformanceCount = counter.QuadPart;
++    info->ButtonChangeType = POINTER_CHANGE_NONE;
++    for (i = 0; i < 5; i++)
++    {
++        POINTER_FLAGS button = POINTER_FLAG_FIRSTBUTTON << i;
++        if (!(changed & button)) continue;
++        info->ButtonChangeType = (flags & button ? POINTER_CHANGE_FIRSTBUTTON_DOWN :
++                                  POINTER_CHANGE_FIRSTBUTTON_UP) + 2 * i;
++        break;
++    }
++}
++
++BOOL WINAPI GetPointerInfo( UINT32 id, POINTER_INFO *info )
++{
++    struct wm_char_mapping_data *data = get_wmchar_data();
++    if (!info || id != 1 || !data || !data->mouse.pointerId)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *info = data->mouse;
++    return TRUE;
++}
++
+ /* check for pending WM_CHAR message with DBCS trailing byte */
+ static inline BOOL get_pending_wmchar( MSG *msg, UINT first, UINT last, BOOL remove )

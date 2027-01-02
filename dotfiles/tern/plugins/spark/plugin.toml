@@ -1,0 +1,21 @@
+schema = 1
+id = "spark"
+name = "Spark"
+version = "0.1.0"
+description = "Tinder-style 4-way idea refinement minigame with any ACP agent."
+icon = "spark"
+service = "host.luau"
+window = "window.luau"
+
+[icons]
+spark = "icons/spark.svg"
+
+[ui.main]
+entry = "ui.luau"
+styles = ["spark.css"]
+
+[[blocks]]
+id = "deck"
+title = "Spark Deck"
+icon = "spark"
+palette = true

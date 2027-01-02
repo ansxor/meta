@@ -1,0 +1,15 @@
+/* Tern 1.0.1 has no logo for omp's `opencode-go` provider id. Remove this
+   plugin once Tern resolves `provider:opencode-go` itself. */
+#widgetbar .wg[data-widget='usage:opencode-go'] .wg-ico,
+[data-widget='usage:opencode-go'] .wgc-ico {
+	--opencode-logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M16 6H8v12h8V6zm4 16H4V2h16v20z'/%3E%3C/svg%3E");
+	background-color: currentColor;
+	mask-image: var(--opencode-logo);
+	mask-size: 13px 13px;
+	mask-position: center;
+	mask-repeat: no-repeat;
+}
+#widgetbar .wg[data-widget='usage:opencode-go'] .wg-ico {
+	width: 13px;
+	height: 13px;
+}

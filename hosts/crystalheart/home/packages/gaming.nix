@@ -12,6 +12,8 @@
     # browser instead of in-window.
     (callPackage ../../../../pkgs/openbnet/package.nix { })
 
+    inputs.self.packages.${stdenv.hostPlatform.system}.openwatch
+
     # BizHawk (`emuhawk-2_11_1-bin`, a prebuilt release; see pkgs/bizhawk).
     # Its own cores, including melonDS for the DS, ship in the release, so no
     # libretro cores are built. Add nixpkgs `libretro.*` cores here if needed.
@@ -27,8 +29,38 @@
     (callPackage ../../../../pkgs/oldunreal-ut2004/package.nix { })
 
     # Dragon Quest X + dqxclarity under umu and Proton-CachyOS (`dqx`; see
-    # pkgs/dqx). The prefix lives on the games drive, outside the backup.
-    (callPackage ../../../../pkgs/dqx/package.nix { prefix = "/mnt/games/dqx"; })
+    # pkgs/dqx). The prefix lives on the games drive, outside the backup. Runs
+    # in Mudfish's network namespace (modules/nixos/mudfish.nix).
+    (callPackage ../../../../pkgs/dqx/package.nix {
+      dqxclaritySrc = inputs.dqxclarity;
+      prefix = "/mnt/games/dqx";
+      vpnRunner = "mudfish-run";
+    })
+
+    # Bare-metal HSA/HIP dual-model Hy-MT3-1.8B Q8_0 translator + resident
+    # LFM3-1.7B QAD-Q4_0 lore distiller (`slime` and pre-configured `slime-dqx`,
+    # reachable from inside Mudfish at http://192.168.213.1:8084 and from host
+    # at http://127.0.0.1:8084).
+    inputs.slime.packages.${stdenv.hostPlatform.system}.slime
+    (writeShellApplication {
+      name = "slime-dqx";
+      runtimeInputs = [ inputs.slime.packages.${stdenv.hostPlatform.system}.slime ];
+      text = ''
+        distill_model="''${SLIME_DISTILL_MODEL-$HOME/.cache/huggingface/lfm3-1.7b-gguf/LFM3-1.7B-QAD-Q4_0.gguf}"
+        extra_args=()
+        if [[ -n "$distill_model" && -f "$distill_model" ]]; then
+          extra_args+=(--distill-model "$distill_model")
+        fi
+        exec slime \
+          -m "''${SLIME_MODEL:-$HOME/.cache/huggingface/hy-mt3-1.8b-gguf/Hy-MT3-1.8B-Q8_0.gguf}" \
+          "''${extra_args[@]}" \
+          --clarity-db "''${SLIME_CLARITY_DB:-/mnt/games/dqx/drive_c/users/steamuser/dqxclarity/misc_files/clarity_dialog.db}" \
+          --demo-db "''${SLIME_DEMO_DB:-$HOME/.local/share/slime/lore/dqx_hand_demos.tsv}" \
+          --host "''${SLIME_HOST:-0.0.0.0}" \
+          --port "''${SLIME_PORT:-8084}" \
+          "$@"
+      '';
+    })
 
     lutris
     heroic

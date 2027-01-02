@@ -1,0 +1,265 @@
+diff --git a/robot-docs/web.md b/robot-docs/web.md
+index 0200ed6..a817d42 100644
+--- a/robot-docs/web.md
++++ b/robot-docs/web.md
+@@ -7,4 +7,8 @@ with the [terminal client](tui.md).
+ ## Web session hints
+ 
++**Suggest replies** offers one possible next message in the empty
++[composer](../web/src/lib/chat/Composer.svelte). Tab, Right or **insert** fills
++an editable draft without sending. Escape dismisses it for this reply.
++
+ [Chat](../web/src/lib/chat/Chat.svelte) can request a
+ [session hint](../docs/http-sessions.md#session-hints) for a completed assistant
+diff --git a/web/src/lib/chat/Chat.svelte b/web/src/lib/chat/Chat.svelte
+index 05a0f48..c23b51e 100644
+--- a/web/src/lib/chat/Chat.svelte
++++ b/web/src/lib/chat/Chat.svelte
+@@ -112,5 +112,5 @@
+   import { compose, drafts, finishNotes } from '../sessions/notes';
+   import { draftOf } from './drafts';
+-  import { watchHint } from './hints';
++  import { dismissHint, watchHint } from './hints';
+   import {
+     clipKind,
+@@ -1423,4 +1423,22 @@
+   }
+ 
++  let prediction = $state('');
++  $effect(() => {
++    prediction = '';
++    if (!prefs.replySuggestions || !hintEntry) return;
++    return watchHint(
++      sessionId,
++      'prediction',
++      hintEntry,
++      freshReply,
++      generateHint,
++      (text) => (prediction = text),
++    );
++  });
++  function retirePrediction() {
++    const entry = transcript.entries.at(-1);
++    if (entry) dismissHint(sessionId, 'prediction', entry.id);
++  }
++
+   let checkingReply = $state(false);
+ 
+@@ -2682,4 +2700,6 @@
+         {rests}
+         draft={composerDraft}
++        {prediction}
++        onDismissPrediction={retirePrediction}
+         onsend={send}
+         onsaveedit={transcript.editing
+diff --git a/web/src/lib/chat/Composer.svelte b/web/src/lib/chat/Composer.svelte
+index ddf0a9a..6eaff2f 100644
+--- a/web/src/lib/chat/Composer.svelte
++++ b/web/src/lib/chat/Composer.svelte
+@@ -30,4 +30,5 @@
+   } from './attachments';
+   import type { Draft } from './drafts';
++  import Button from '../ui/parts/Button.svelte';
+   import Fold from '../Fold.svelte';
+   import Icon from '../ui/foundation/Icon.svelte';
+@@ -51,4 +52,6 @@
+     oncommands,
+     placeholder = 'message albedo…',
++    prediction,
++    onDismissPrediction,
+     attached = 0,
+     tools,
+@@ -78,4 +81,7 @@
+     oncommands?: (refresh?: boolean) => boolean | Promise<boolean>;
+     placeholder?: string;
++    /** Suggested prose, never part of the draft until explicitly inserted. */
++    prediction?: string;
++    onDismissPrediction?: () => void;
+     /** How many notes go with the next message besides the draft; with any, an empty draft can be sent. */
+     attached?: number;
+@@ -234,4 +240,30 @@
+   const stopFilled = $derived(!sendable);
+ 
++  let ime = $state(false);
++  let suggestion = $derived(prediction?.trim());
++  const ghost = $derived(
++    !text &&
++      !ready &&
++      !readOnly &&
++      !editPending &&
++      !busy &&
++      !feedback &&
++      !dragging &&
++      !ime &&
++      !images.size &&
++      suggestion,
++  );
++
++  function dismissPrediction() {
++    suggestion = undefined;
++    onDismissPrediction?.();
++  }
++
++  function insertPrediction() {
++    if (!ghost) return;
++    setText(ghost, true);
++    dismissPrediction();
++  }
++
+   const MARKER_SPLIT = /(\[(?:Image|Audio|Video) #\d+\])/g;
+   const MARKER_EXACT = /^\[(?:Image|Audio|Video) #(\d+)\]$/;
+@@ -678,5 +710,5 @@
+ 
+   function keydown(event: KeyboardEvent) {
+-    if (readOnly) return;
++    if (readOnly || event.defaultPrevented || event.isComposing || ime) return;
+     if (event.key === 'Escape' && checking) {
+       event.preventDefault();
+@@ -707,4 +739,20 @@
+       }
+     }
++    if (
++      ghost &&
++      !event.altKey &&
++      !event.ctrlKey &&
++      !event.metaKey &&
++      !event.shiftKey
++    ) {
++      if (event.key === 'Tab' || event.key === 'ArrowRight') {
++        event.preventDefault();
++        return insertPrediction();
++      }
++      if (event.key === 'Escape') {
++        event.preventDefault();
++        return dismissPrediction();
++      }
++    }
+     if (event.key === 'Escape' && editing && oncanceledit) {
+       event.preventDefault();
+@@ -733,10 +781,10 @@
+       return;
+     }
+-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
++    if (event.key === 'Enter' && !event.shiftKey) {
+       event.preventDefault();
+       void send(true);
+       return;
+     }
+-    if (event.key === 'Enter' && event.shiftKey && !event.isComposing) {
++    if (event.key === 'Enter' && event.shiftKey) {
+       event.preventDefault();
+       insertPlainText('\n');
+@@ -891,5 +939,5 @@
+   class:locked={!!locked}
+   class:compact
+-  class:stacked={!!tools}
++  class:stacked={!!tools || !!ghost}
+   class:resting={!expanded}
+   onfocusout={leaveComposer}
+@@ -1047,5 +1095,10 @@
+     aria-label="message"
+     aria-disabled={readOnly}
+-    data-placeholder={locked || placeholder}
++    aria-placeholder={ghost
++      ? `suggestion: ${ghost}. Tab to insert, Escape to dismiss.`
++      : undefined}
++    data-placeholder={ghost || locked || placeholder}
++    oncompositionstart={() => (ime = true)}
++    oncompositionend={() => (ime = false)}
+     spellcheck="true"
+     tabindex="0"
+@@ -1076,4 +1129,16 @@
+         <Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold>
+       </span>{/if}
++    {#if ghost}
++      <Button
++        class="insert-prediction"
++        variant="ghost"
++        size="sm"
++        label="insert suggestion"
++        title="insert suggestion (Tab or →)"
++        onclick={insertPrediction}
++      >
++        <kbd>Tab</kbd> insert
++      </Button>
++    {/if}
+     <button
+       type="button"
+@@ -1686,6 +1751,6 @@
+   .composer.resting {
+     display: grid;
+-    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+-    grid-template-areas: 'glance editor tool stop send';
++    grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
++    grid-template-areas: 'glance editor insert tool stop send';
+     grid-auto-rows: minmax(30px, auto);
+     align-items: center;
+@@ -1697,6 +1762,12 @@
+   /* The phone rests in the same row as a window, without a glance. */
+   .composer.compact.resting {
+-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+-    grid-template-areas: 'editor tool stop send';
++    grid-template-columns: minmax(0, 1fr) auto auto auto auto;
++    grid-template-areas: 'editor insert tool stop send';
++  }
++  .resting :global(.insert-prediction) {
++    grid-area: insert;
++  }
++  :global(html[data-touch]) .actions kbd {
++    display: none;
+   }
+   .resting .editor {
+diff --git a/web/src/lib/settings/BrowserSettings.svelte b/web/src/lib/settings/BrowserSettings.svelte
+index 95d3115..d49dcd6 100644
+--- a/web/src/lib/settings/BrowserSettings.svelte
++++ b/web/src/lib/settings/BrowserSettings.svelte
+@@ -94,4 +94,5 @@
+     | 'sidebarRight'
+     | 'deskLeft'
++    | 'replySuggestions'
+     | 'collapseTraces'
+     | 'showHonchoRecall'
+@@ -1207,4 +1208,9 @@
+     </SettingsPanel>
+     <SettingsPanel summary="chat windows">
++      {@render toggle(
++        'replySuggestions',
++        'suggest replies',
++        'ask the model for a possible next message after a reply. Tab inserts it for editing without sending. uses an extra model request.',
++      )}
+       {@render toggle(
+         'deskLeft',
+diff --git a/web/src/lib/ui/prefs.svelte.ts b/web/src/lib/ui/prefs.svelte.ts
+index 65a3ff0..7bc2dd1 100644
+--- a/web/src/lib/ui/prefs.svelte.ts
++++ b/web/src/lib/ui/prefs.svelte.ts
+@@ -149,4 +149,5 @@ interface Saved {
+   /** Whether zen mode's desk sits left of its chat rather than right. */
+   deskLeft: boolean;
++  replySuggestions: boolean;
+   /** Whether windows have 24px title bars, a chat's chips moved under its composer. */
+   compactBars: boolean;
+@@ -268,4 +269,5 @@ function load(): Saved {
+     sessionFilter: DEFAULT_SESSION_FILTER,
+     deskLeft: false,
++    replySuggestions: true,
+     compactBars: false,
+     compactComposer: false,
+@@ -298,4 +300,5 @@ function load(): Saved {
+         sessionFilter: readSessionFilter(saved.sessionFilter),
+         deskLeft: saved.deskLeft === true,
++        replySuggestions: saved.replySuggestions !== false,
+         compactBars: saved.compactBars === true,
+         compactComposer: saved.compactComposer === true,
+@@ -354,4 +357,5 @@ class Prefs {
+   sessionFilter = $state(this.#saved.sessionFilter);
+   deskLeft = $state(this.#saved.deskLeft);
++  replySuggestions = $state(this.#saved.replySuggestions);
+   compactBars = $state(this.#saved.compactBars);
+   compactComposer = $state(this.#saved.compactComposer);
+@@ -415,4 +419,5 @@ class Prefs {
+           sessionFilter: this.sessionFilter,
+           deskLeft: this.deskLeft,
++          replySuggestions: this.replySuggestions,
+           compactBars: this.compactBars,
+           compactComposer: this.compactComposer,

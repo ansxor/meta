@@ -20,9 +20,8 @@ in
     # key, so no secret lives in models.yml.
     ".omp/agent/models.yml".source = link "${omp}/agent/models.yml";
 
-    # Whole directories, not single files, so anything OMP or you add later
-    # (new agents, extensions) lands in the repo without a rebuild.
-    ".omp/agent/agents".source = link "${omp}/agent/agents";
+    # Whole directory, not single files, so anything OMP or you add later
+    # (new extensions) lands in the repo without a rebuild.
     ".omp/agent/extensions".source = link "${omp}/agent/extensions";
 
     ".omp/plugins/omp-plugins.lock.json".source = link "${omp}/plugins/omp-plugins.lock.json";

@@ -1,0 +1,184 @@
+diff --git a/robot-docs/web.md b/robot-docs/web.md
+index ac37c588a..a12518997 100644
+--- a/robot-docs/web.md
++++ b/robot-docs/web.md
+@@ -1747,6 +1747,11 @@ when the stream reports a queue change. A send held by the inbox leaves the
+ transcript's pending rows and appears only in the queue until committed. The
+ queue also shows why a turn cannot start.
+ 
++[`Chat.svelte`](../web/src/lib/chat/Chat.svelte) links web addresses in user
++text and quotes, but keeps fenced code literal.
++[`plainLinks`](../web/src/lib/ui/markdown.ts) uses the same URL filter as
++replies without parsing the message as Markdown.
++
+ ### Edit a row or branch from it
+ 
+ On a daemon with `history_redact: 1`, [Chat](../web/src/lib/chat/Chat.svelte)
+diff --git a/web/scripts/tests/ui/markdown.test.mjs b/web/scripts/tests/ui/markdown.test.mjs
+index a61e42198..40fd59223 100644
+--- a/web/scripts/tests/ui/markdown.test.mjs
++++ b/web/scripts/tests/ui/markdown.test.mjs
+@@ -19,6 +19,7 @@ const source = stripTypeScriptTypes(
+   (_, name) => `from '${import.meta.resolve(name)}'`,
+ );
+ const {
++  plainLinks,
+   prepareMarkdown,
+   preparer,
+   markdownOptions,
+@@ -28,6 +29,27 @@ const {
+   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+ );
+ 
++test('plain links preserve the message and leave surrounding punctuation outside the target', () => {
++  const text =
++    'See (https://host.test/a_(b)?x=1&y=2#top),\n[local](http://localhost:8080). www.example.org!';
++  const parts = plainLinks(text);
++  assert.equal(parts.map((part) => part.text).join(''), text);
++  assert.deepEqual(
++    parts.filter((part) => part.href),
++    [
++      {
++        text: 'https://host.test/a_(b)?x=1&y=2#top',
++        href: 'https://host.test/a_(b)?x=1&y=2#top',
++      },
++      { text: 'http://localhost:8080', href: 'http://localhost:8080/' },
++      { text: 'www.example.org', href: 'https://www.example.org/' },
++    ],
++  );
++  const literal =
++    '<b>hello</b> javascript:alert(1) file:///tmp/a www.! https://[bad';
++  assert.deepEqual(plainLinks(literal), [{ text: literal }]);
++});
++
+ function words(prepared, text, streaming = false) {
+   const formatter = createHtmlRenderer(markdownOptions(text, 't-'));
+   const html = formatter.render(prepared, streaming, streaming).html;
+diff --git a/web/src/lib/chat/Chat.svelte b/web/src/lib/chat/Chat.svelte
+index 348935d4a..3de5a6a5a 100644
+--- a/web/src/lib/chat/Chat.svelte
++++ b/web/src/lib/chat/Chat.svelte
+@@ -1,5 +1,6 @@
+ <script lang="ts" module>
+   import type { Virtualizer } from '@tanstack/virtual-core';
++  import { plainLinks } from '../ui/markdown';
+ 
+   /**
+    * Where each window's chat was read when it unmounted (a board switch
+@@ -19,7 +20,9 @@
+     Virtualizer<HTMLElement, HTMLElement>['itemSizeCache']
+   >();
+ 
+-  type Piece = { kind: 'text' | 'quote' | 'code'; text: string };
++  type Piece =
++    | { kind: 'code'; text: string }
++    | { kind: 'text' | 'quote'; parts: ReturnType<typeof plainLinks> };
+   /** Messages split by their text: the chat draws every bubble again for each token of a reply. */
+   const pieced = new Map<string, Piece[]>();
+ 
+@@ -44,15 +47,16 @@
+       if (last?.kind === kind) last.lines.push(body);
+       else found.push({ kind, lines: [body] });
+     }
+-    const split = found
+-      .map(({ kind, lines }) => ({
+-        kind,
+-        text:
+-          kind === 'code'
+-            ? lines.join('\n')
+-            : lines.join('\n').replace(/^\n+|\s+$/g, ''),
+-      }))
+-      .filter((piece) => piece.text);
++    const split: Piece[] = [];
++    for (const { kind, lines } of found) {
++      const body = lines.join('\n');
++      if (kind === 'code') {
++        if (body) split.push({ kind, text: body });
++      } else {
++        const parts = plainLinks(body.replace(/^\n+|\s+$/g, ''));
++        if (parts.length) split.push({ kind, parts });
++      }
++    }
+     if (pieced.size >= 1000) pieced.clear();
+     pieced.set(text, split);
+     return split;
+@@ -3082,11 +3086,20 @@
+ 
+ {#snippet words(text: string)}
+   {#each pieces(text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote>
+-        {piece.text}
++        {@render linked(piece.parts)}
+       </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p>
+-        {piece.text}
++        {@render linked(piece.parts)}
+       </p>{/if}{/each}
+ {/snippet}
++{#snippet linked(parts: ReturnType<typeof plainLinks>)}
++  {#each parts as part, index (index)}{#if part.href}<a
++        href={part.href}
++        target="_blank"
++        rel="noopener noreferrer"
++      >
++        {part.text}
++      </a>{:else}{part.text}{/if}{/each}
++{/snippet}
+ {#snippet sent(at: number)}
+   <time
+     class="stamp"
+@@ -3779,6 +3792,11 @@
+   .bubble > * + * {
+     margin-top: 8px;
+   }
++  .bubble a {
++    color: var(--accent);
++    text-decoration: underline;
++    text-underline-offset: 2px;
++  }
+   .bubble blockquote {
+     padding-left: 10px;
+     color: var(--muted);
+diff --git a/web/src/lib/ui/markdown.ts b/web/src/lib/ui/markdown.ts
+index 9e60faa6c..5094e1037 100644
+--- a/web/src/lib/ui/markdown.ts
++++ b/web/src/lib/ui/markdown.ts
+@@ -25,6 +25,40 @@ export function safeHref(href: string): string | null {
+   }
+ }
+ 
++/** Keep the spelling and spacing of a plain message, even around a link. */
++export function plainLinks(text: string) {
++  const parts: { text: string; href?: string }[] = [];
++  const links = /(?<![\w@./-])(?:https?:\/\/|www\.(?=[\p{L}\d]))[^\s<>"`]+/giu;
++  let start = 0;
++  for (const match of text.matchAll(links)) {
++    const label = linkLabel(match[0]);
++    const href = safeHref(/^www\./i.test(label) ? `https://${label}` : label);
++    if (!href) continue;
++    if (match.index > start)
++      parts.push({ text: text.slice(start, match.index) });
++    parts.push({ text: label, href });
++    start = match.index + label.length;
++  }
++  if (start < text.length) parts.push({ text: text.slice(start) });
++  return parts;
++}
++
++// Keep balanced parentheses in paths and brackets around IPv6 hosts.
++function linkLabel(raw: string): string {
++  let parens = 0;
++  let brackets = 0;
++  let end = 0;
++  for (; end < raw.length; end++) {
++    const char = raw[end];
++    if (char === '(') parens++;
++    if (char === '[') brackets++;
++    if (char === ')' && --parens < 0) break;
++    if (char === ']' && --brackets < 0) break;
++  }
++  while (end && /[.,;:!?'”’}]/.test(raw[end - 1])) end--;
++  return raw.slice(0, end);
++}
++
+ const AUTOLINK =
+   /^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[\w.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/;
+ // What may come before a block on its line: indentation and quote or list markers.

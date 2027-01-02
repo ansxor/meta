@@ -23,7 +23,7 @@ State the whole problem, including the cause and its effect when known: "Globall
 ## Bug reports
 
 - Lead with what happens, then what was expected, then the chain of consequences ("As a result, …").
-- Show evidence instead of describing it. Use permalinks to the exact source lines, the actual bad value, full error output or tracebacks (redact private paths, and say you did), and before/after screenshots.
+- Show evidence instead of describing it. Use full-SHA permalinks to the exact source lines (never branch names), the actual bad value, full error output or tracebacks (redact private paths, and say you did), and before/after screenshots.
 - Annotate code snippets inline to point at the failure: `# <- Errors here`, `/* where it fails */`, `/* vvvv violating property vvvv */`.
 - Put reproduction commands in a fenced code block with a `#` comment above each saying what to do and what you'll see. Include the code you used when it's needed to reproduce.
 - Once the bug is shown, stop. The broken behaviour is the justification.
@@ -37,7 +37,7 @@ State the whole problem, including the cause and its effect when known: "Globall
 
 ## Screenshots
 
-`gh issue create` and `gh issue edit` both take `--attach '<file>#<alt text>'` (up to 50 files; `edit` takes one issue). It uploads to GitHub's `user-attachments` and inserts a stable URL. A body reference such as `![alt](./shot.png)` is rewritten to the uploaded asset; on `edit`, with no body flag it appends to the issue's current body. Paths resolve from the current directory, so pass absolute paths for images that live outside the repo.
+`gh issue create` and `gh issue edit` both take `--attach '<file>#<alt text>'` (up to 50 files; `edit` takes one issue). It uploads to GitHub's `user-attachments` and inserts a stable URL. A body reference such as `![alt](./shot.png)` is rewritten to the uploaded asset; on `edit`, with no body flag it appends to the issue's current body. Paths resolve from the current directory, so pass absolute paths for images that live outside the repo. After posting or editing, re-read the body (`gh issue view <n> --json body`) to confirm attachments were rewritten to `user-attachments` URLs. (The voice and structure rules apply on other forges such as Tangled too; `gh` and `--attach` are GitHub-specific.)
 
 ## Not in the body
 

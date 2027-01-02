@@ -1,0 +1,1122 @@
+diff --git a/apps/albedo/src/albedo/http/sessions/http_session_actions.gleam b/apps/albedo/src/albedo/http/sessions/http_session_actions.gleam
+index 71b63dd..012a1f2 100644
+--- a/apps/albedo/src/albedo/http/sessions/http_session_actions.gleam
++++ b/apps/albedo/src/albedo/http/sessions/http_session_actions.gleam
+@@ -959,4 +959,22 @@ fn apply_move_members(
+ }
+ 
++pub fn hint(
++  registry: Subject(Message),
++  id: String,
++  req: request.Request(BitArray),
++) -> response.Response(mist.ResponseData) {
++  http_api.answer({
++    use hint <- result.try(sdk_http_api.schema_body(
++      req,
++      wire.session_hint_request_decoder(),
++    ))
++    use worker <- result.try(
++      registry.lookup(registry, id) |> result.map_error(refusal.failure),
++    )
++    let text = session.generate_hint(worker, hint)
++    Ok(sdk_http_api.reply(200, wire.encode_session_hint(wire.SessionHint(text))))
++  })
++}
++
+ pub fn retitle(
+   registry: Subject(Message),
+diff --git a/apps/albedo/src/albedo/lifecycle/server.gleam b/apps/albedo/src/albedo/lifecycle/server.gleam
+index e0c0388..f0ffc55 100644
+--- a/apps/albedo/src/albedo/lifecycle/server.gleam
++++ b/apps/albedo/src/albedo/lifecycle/server.gleam
+@@ -1315,4 +1315,6 @@ fn dispatch_json_route(
+     router.ListSessions -> http_session_collection.read(config, registry, req)
+     router.CreateSession(id) -> http_sessions.create(config, registry, id, req)
++    router.GenerateSessionHint(id) ->
++      http_session_actions.hint(registry, id, req)
+     router.GenerateSessionTitle(id) ->
+       http_session_actions.retitle(registry, id, req)
+diff --git a/apps/albedo/src/albedo/session.gleam b/apps/albedo/src/albedo/session.gleam
+index 3ce28e9..71963f2 100644
+--- a/apps/albedo/src/albedo/session.gleam
++++ b/apps/albedo/src/albedo/session.gleam
+@@ -331,4 +331,6 @@ pub type Message {
+   )
+   SettleSideContinuation(String, String, Bool)
++  GenerateHint(wire_sessions.SessionHintRequest, Subject(String))
++  HintFinished(Subject(String), String)
+   GenerateTitle(Subject(Result(Nil, Refusal)))
+   TitleFinished(Int, Result(String, String))
+@@ -1268,4 +1270,12 @@ pub fn continuation(client: String, operation_id: String) -> Submission {
+ }
+ 
++pub fn generate_hint(
++  session: Session,
++  hint: wire_sessions.SessionHintRequest,
++) -> String {
++  actor_call.try_call(session, 20_000, GenerateHint(hint, _))
++  |> result.unwrap("")
++}
++
+ pub fn generate_title(session: Session) -> Result(Nil, Refusal) {
+   actor_call.try_call(session, 5000, GenerateTitle)
+diff --git a/apps/albedo/src/albedo/session/actor/coordinator.gleam b/apps/albedo/src/albedo/session/actor/coordinator.gleam
+index 7bd21c5..b4e8695 100644
+--- a/apps/albedo/src/albedo/session/actor/coordinator.gleam
++++ b/apps/albedo/src/albedo/session/actor/coordinator.gleam
+@@ -31,4 +31,5 @@ import albedo/session/session_failover
+ import albedo/session/session_state
+ import albedo/session/turns/session_admission
++import albedo/session/turns/session_hints
+ import albedo/session/turns/session_kernel_boot
+ import albedo/session/turns/session_kernel_ops
+@@ -265,4 +266,5 @@ fn initialise_session(
+   let state =
+     session_state.State(
++      hints: [],
+       title_job: None,
+       title_revision: 0,
+@@ -546,4 +548,5 @@ fn local_only(message: Message) -> Option(fn() -> Nil) {
+     session.ClaimSideContinuation(_, _, reply) ->
+       decline(reply, side_question.Unavailable)
++    session.GenerateHint(_, reply) -> Some(fn() { process.send(reply, "") })
+     session.GenerateTitle(reply) -> decline(reply, reason)
+     session.ChangeName(_, reply) | session.SuggestName(_, reply) ->
+@@ -723,9 +726,11 @@ fn dispatch(state: State, message: Message) -> actor.Next(State, Message) {
+     session.InboxChanged ->
+       actor.continue(session_queue.inbox_changed(state, signals(), start_queued))
+-    session.MovedAway(detail) ->
++    session.MovedAway(detail) -> {
++      session_state.cancel_hints(state)
+       actor.continue(
+         session_state.State(..session_naming.cancel(state), moved: Some(detail))
+         |> session_queue.clear_event_hold,
+       )
++    }
+     session.ShakeMedia(selectors, reply) ->
+       session_admission.handle_shake_media(state, selectors, reply, signals())
+@@ -1054,4 +1059,13 @@ fn dispatch(state: State, message: Message) -> actor.Next(State, Message) {
+     session.SettleSideContinuation(id, target, created) ->
+       session_side.handle_settle_side_continuation(state, id, target, created)
++    session.GenerateHint(hint, reply) ->
++      actor.continue(session_hints.start(
++        state,
++        hint,
++        reply,
++        session.HintFinished,
++      ))
++    session.HintFinished(reply, text) ->
++      actor.continue(session_hints.finish(state, reply, text))
+     session.GenerateTitle(reply) ->
+       session_shared.transition(
+@@ -1534,4 +1548,6 @@ fn read_only(message: Message) -> Bool {
+   case message {
+     session.CheckpointBarrier(..)
++    | session.GenerateHint(..)
++    | session.HintFinished(..)
+     | session.SideQuestionFinished(..)
+     | session.CancelSideQuestion(..)
+diff --git a/apps/albedo/src/albedo/session/session_state.gleam b/apps/albedo/src/albedo/session/session_state.gleam
+index 00fe015..6ef295c 100644
+--- a/apps/albedo/src/albedo/session/session_state.gleam
++++ b/apps/albedo/src/albedo/session/session_state.gleam
+@@ -56,4 +56,13 @@ pub type Watcher {
+ }
+ 
++pub type HintJob {
++  HintJob(
++    kind: wire.SessionHintKind,
++    reply: Subject(String),
++    worker: process.Pid,
++    stop: turn.Latch,
++  )
++}
++
+ pub type TitleJob {
+   TitleJob(
+@@ -128,4 +137,5 @@ pub type ActivityWindow {
+ pub type State(message) {
+   State(
++    hints: List(HintJob),
+     title_job: Option(TitleJob),
+     title_revision: Int,
+@@ -688,6 +698,11 @@ pub fn resume_failed(state: State(message), reason: String) -> State(message) {
+ }
+ 
++pub fn cancel_hints(state: State(message)) -> Nil {
++  list.each(state.hints, fn(job) { turn.cancel_call(job.worker, job.stop) })
++}
++
+ /// A new worker starts watching for changes to the inbox from here on.
+ pub fn begin_work(state: State(message)) -> State(message) {
++  cancel_hints(state)
+   bus.running(state.info.id, True)
+   State(..state, inbox_changed_during_run: False)
+diff --git a/apps/albedo/src/albedo/session/turns/session_hints.gleam b/apps/albedo/src/albedo/session/turns/session_hints.gleam
+new file mode 100644
+index 0000000..dff9798
+--- /dev/null
++++ b/apps/albedo/src/albedo/session/turns/session_hints.gleam
+@@ -0,0 +1,143 @@
++//// Disposable hints for the current idle checkpoint. Nothing goes in the inbox.
++
++import albedo/observation/session_activity
++import albedo/records/storage/sessions/session_configuration as config
++import albedo/records/turn
++import albedo/runtime
++import albedo/session/session_state.{type State, HintJob, State}
++import albedo/session/turns/session_shared
++import albedo/session/turns/session_side_question as side
++import albedo/session/work/session_run
++import albedo_bytes/scalars
++import albedo_clock
++import albedo_model as types
++import albedo_protect
++import albedo_sdk/history
++import albedo_sdk/storage
++import albedo_wire/sessions.{
++  type SessionHintKind, type SessionHintRequest, SessionHintKindPrediction,
++  SessionHintKindRecap,
++}
++import gleam/bool
++import gleam/erlang/process.{type Subject}
++import gleam/list
++import gleam/option.{None, Some}
++import gleam/result
++import gleam/string
++
++fn idle(state: State(m)) -> Bool {
++  !state.closing
++  && state.moved == None
++  && !state.finishing
++  && state.admitting == 0
++  && !session_state.halted_for_safety(state)
++  && session_state.current_status(state).phase == session_activity.Idle
++}
++
++pub fn start(
++  state: State(m),
++  hint: SessionHintRequest,
++  reply: Subject(String),
++  finished: fn(Subject(String), String) -> m,
++) -> State(m) {
++  let busy = list.any(state.hints, fn(job) { job.kind == hint.kind })
++  case busy || !idle(state), session_state.composition(state) {
++    False, Some(prepared) -> {
++      let capture =
++        side.Capture(state.host, state.home, state.info, prepared, state.pin)
++      let owner = state.self
++      let #(worker, stop) =
++        session_run.supervised(
++          owner,
++          albedo_clock.delay_ms(15_000),
++          fn(stop) {
++            albedo_protect.guarded(fn() { generate(capture, owner, stop, hint) })
++          },
++          fn(outcome) {
++            finished(reply, case outcome {
++              session_run.Done(Ok(text)) -> text
++              _ -> ""
++            })
++          },
++        )
++      State(..state, hints: [
++        HintJob(hint.kind, reply, worker, stop),
++        ..state.hints
++      ])
++    }
++    _, _ -> {
++      process.send(reply, "")
++      state
++    }
++  }
++}
++
++pub fn finish(
++  state: State(m),
++  reply: Subject(String),
++  text: String,
++) -> State(m) {
++  let #(done, rest) =
++    list.partition(state.hints, fn(job) { job.reply == reply })
++  let fresh = idle(state) && list.any(done, fn(job) { !turn.raised(job.stop) })
++  process.send(reply, case fresh {
++    True -> text
++    False -> ""
++  })
++  session_shared.synced_spend(State(..state, hints: rest))
++}
++
++fn instructions(kind: SessionHintKind) -> String {
++  case kind {
++    SessionHintKindRecap ->
++      "Recap the session for the returning human in one or two plain sentences, at most 40 words. Give the goal, current outcome and next step if known. No headings, markdown or preamble. Do not invent results or next steps."
++    SessionHintKindPrediction ->
++      "Predict the most likely next message the human would type in response to the latest assistant reply. Match their language, tone and phrasing using only their own messages, not system notes, tools or other agents. A finished task can invite a follow-up: ask to see the changes, request a check, refine the result, or take the next step. If offered a choice, use the human's stated preferences or ask a natural clarifying question. Do not invent facts, results, consent or commitments. Write only the human's message, usually under 20 words, on one line without quotes, labels, markdown or slash or shell commands. If there is no plausible follow-up, return only NO_PREDICTION."
++  }
++}
++
++fn generate(
++  capture: side.Capture,
++  owner: Subject(m),
++  stop: turn.Latch,
++  hint: SessionHintRequest,
++) -> Result(String, String) {
++  let task = side.Hint(hint.position, instructions(hint.kind))
++  use #(reply, position) <- result.try(side.complete(capture, task, owner, stop))
++  use <- bool.guard(reply.finish != types.Complete, Error("incomplete hint"))
++  let ledger = runtime.ledger(capture.host)
++  use current <- result.try(history.snapshot(
++    storage.host(ledger),
++    capture.info.id,
++  ))
++  use <- bool.guard(current.upper != position, Error("stale checkpoint"))
++  Ok(clean(hint.kind, reply.text))
++}
++
++pub fn clean(kind: SessionHintKind, raw: String) -> String {
++  let text = config.clean_name(raw) |> option.unwrap("")
++  case kind {
++    SessionHintKindRecap -> {
++      case
++        list.length(string.split(text, " ")) <= 40
++        && scalars.length(text) <= 500
++      {
++        True -> text
++        False -> ""
++      }
++    }
++    SessionHintKindPrediction -> {
++      let invalid =
++        text != string.trim(raw)
++        || scalars.length(text) > 180
++        || list.any(["NO_PREDICTION", "/", "!", "`", "$"], string.starts_with(
++          text,
++          _,
++        ))
++      case invalid {
++        True -> ""
++        False -> text
++      }
++    }
++  }
++}
+diff --git a/apps/albedo/src/albedo/session/turns/session_kernel_ops.gleam b/apps/albedo/src/albedo/session/turns/session_kernel_ops.gleam
+index 18a9ddb..ec6a3e2 100644
+--- a/apps/albedo/src/albedo/session/turns/session_kernel_ops.gleam
++++ b/apps/albedo/src/albedo/session/turns/session_kernel_ops.gleam
+@@ -711,4 +711,5 @@ fn close_agent_now(
+   on_deleted: fn(Result(Nil, String), Subject(Result(Nil, String))) -> message,
+ ) -> actor.Next(State(message), message) {
++  session_state.cancel_hints(state)
+   let state = session_naming.cancel(state)
+   session_side.cancel_side_worker(state)
+@@ -736,4 +737,5 @@ pub fn handle_close_for_deletion(
+ ) -> actor.Next(State(message), message) {
+   let state = session_kernel_boot.withdraw_boot(state)
++  session_state.cancel_hints(state)
+   let state = session_naming.cancel(state)
+   session_side.cancel_side_worker(state)
+@@ -789,4 +791,5 @@ pub fn handle_close(
+   cleanup_registrations: fn(String) -> Nil,
+ ) -> actor.Next(State(message), message) {
++  session_state.cancel_hints(state)
+   let state = session_naming.cancel(state)
+   session_side.cancel_side_worker(state)
+diff --git a/apps/albedo/src/albedo/session/turns/session_queue.gleam b/apps/albedo/src/albedo/session/turns/session_queue.gleam
+index df09d54..65fe346 100644
+--- a/apps/albedo/src/albedo/session/turns/session_queue.gleam
++++ b/apps/albedo/src/albedo/session/turns/session_queue.gleam
+@@ -430,4 +430,5 @@ pub fn handle_interrupt(
+   hooks: StopHooks(message),
+ ) -> actor.Next(State(message), message) {
++  session_state.cancel_hints(state)
+   let state = session_naming.cancel_initial(state)
+   case operations.cancel(runtime.ledger(state.host), state.info.id) {
+@@ -471,4 +472,5 @@ pub fn handle_interrupt_captured(
+     Error(error) -> session_shared.answer(state, reply, Error(error))
+     Ok(cancelled) -> {
++      session_state.cancel_hints(state)
+       let state = session_naming.cancel_through(state, through_order)
+       let requested = case session_shared.interruptible_run(state), run_id {
+diff --git a/apps/albedo/src/albedo/session/turns/session_side_question.gleam b/apps/albedo/src/albedo/session/turns/session_side_question.gleam
+index de49437..2462f94 100644
+--- a/apps/albedo/src/albedo/session/turns/session_side_question.gleam
++++ b/apps/albedo/src/albedo/session/turns/session_side_question.gleam
+@@ -18,8 +18,10 @@ import albedo_model as types
+ import albedo_model/refusal
+ import albedo_sdk/history
++import albedo_sdk/message_content
+ import albedo_sdk/note
+ import albedo_sdk/storage
+ import albedo_sdk/store
+ import albedo_sdk/transcript
++import gleam/bool
+ import gleam/erlang/process
+ import gleam/list
+@@ -219,16 +221,58 @@ pub fn start(
+ }
+ 
+-fn generate(
++pub type Task {
++  Question(String)
++  Hint(position: Int, instruction: String)
++}
++
++fn side_prompt(
++  task: Task,
++  newest_first: List(transcript.Entry),
++) -> Result(String, String) {
++  case task {
++    Question(question) ->
++      Ok(
++        note.wrap(
++          "side-question",
++          "The user is asking a side question. The main task continues separately and does not wait for this answer. Answer in one reply from what this conversation already contains. Do not call tools: none will run, so nothing can be read, executed or looked up for this answer. If the conversation does not contain the answer, say so. Do not continue the main task.",
++        )
++        <> "\n\n"
++        <> question,
++      )
++    Hint(position, instruction) -> {
++      use entry <- result.try(
++        list.first(newest_first) |> result.replace_error("empty checkpoint"),
++      )
++      use <- bool.guard(
++        when: option.map(entry.source, fn(source) { source.seq })
++          != Some(position)
++          || entry.phase == Some("commentary")
++          || message_content.visible_assistant_text(entry.input) == None,
++        return: Error("not a final answer"),
++      )
++      Ok(note.wrap(
++        "session-hint",
++        "This is a private side request. Do not call tools or continue the main task. "
++          <> instruction,
++      ))
++    }
++  }
++}
++
++/// Rebuild the conversation once, changing only the appended request. Neither
++/// the prompt nor the result enters history or the saved /btw exchange here.
++pub fn complete(
+   capture: Capture,
+-  question: String,
++  task: Task,
+   owner: process.Subject(message),
+   stop: turn.Latch,
+-) -> Result(Answer, String) {
++) -> Result(#(loop.SideReply, Int), String) {
+   let Capture(host, home, info, prepared, pin) = capture
+   let ledger = runtime.ledger(host)
+   use boundary <- result.try(history.snapshot(storage.host(ledger), info.id))
+-  use _ <- result.try(case boundary.upper {
+-    0 -> Error("there is no conversation to ask about yet")
+-    _ -> Ok(Nil)
++  use _ <- result.try(case boundary.upper, task {
++    0, _ -> Error("there is no conversation to ask about yet")
++    upper, Hint(position, _) if position != upper -> Error("stale checkpoint")
++    _, _ -> Ok(Nil)
+   })
+   use route <- result.try(session_provider.route(host, home, info, info.effort))
+@@ -240,4 +284,5 @@ fn generate(
+     boundary.upper,
+   ))
++  use prompt <- result.try(side_prompt(task, inputs))
+   let upstream = session_run.stoppable(route.upstream, owner, stop)
+   use #(request, _) <- result.try(provider_request.rebuild(
+@@ -250,11 +295,4 @@ fn generate(
+     list.reverse(inputs),
+   ))
+-  let prompt =
+-    note.wrap(
+-      "side-question",
+-      "The user is asking a side question. The main task continues separately and does not wait for this answer. Answer in one reply from what this conversation already contains. Do not call tools: none will run, so nothing can be read, executed or looked up for this answer. If the conversation does not contain the answer, say so. Do not continue the main task.",
+-    )
+-    <> "\n\n"
+-    <> question
+   let request =
+     types.Request(
+@@ -271,5 +309,5 @@ fn generate(
+       request.input,
+     )
+-  use reply <- result.try(loop.side(
++  use reply <- result.map(loop.side(
+     loop.CallContext(
+       ledger,
+@@ -283,4 +321,19 @@ fn generate(
+     prefix,
+   ))
++  #(reply, boundary.upper)
++}
++
++fn generate(
++  capture: Capture,
++  question: String,
++  owner: process.Subject(message),
++  stop: turn.Latch,
++) -> Result(Answer, String) {
++  use #(reply, position) <- result.try(complete(
++    capture,
++    Question(question),
++    owner,
++    stop,
++  ))
+   use text <- result.try(case string.trim(reply.text), reply.finish {
+     _, types.ContentFiltered(category, explanation) ->
+@@ -299,4 +352,4 @@ fn generate(
+     False -> text
+   }
+-  Ok(Answer(text, boundary.upper))
++  Ok(Answer(text, position))
+ }
+diff --git a/apps/albedo/test/albedo/session/turns/session_hints_test.gleam b/apps/albedo/test/albedo/session/turns/session_hints_test.gleam
+new file mode 100644
+index 0000000..e8d1914
+--- /dev/null
++++ b/apps/albedo/test/albedo/session/turns/session_hints_test.gleam
+@@ -0,0 +1,132 @@
++import albedo/records/storage/requests
++import albedo/runtime
++import albedo/session
++import albedo/session/turns/session_hints
++import albedo/session/turns/session_side_question
++import albedo/support/turn_harness as h
++import albedo_model as types
++import albedo_property
++import albedo_sdk/message_content
++import albedo_wire/sessions.{
++  SessionHintKindPrediction as Prediction, SessionHintKindRecap as Recap,
++  SessionHintRequest,
++}
++import gleam/erlang/process
++import gleam/list
++import gleam/option.{Some}
++import gleam/string
++
++pub fn no_command_or_multiline_drafts_test() -> Nil {
++  list.each(
++    [
++      "NO_PREDICTION",
++      "  /compact",
++      "!ls",
++      "\u{200b}/compact",
++      "one\ntwo",
++      "one\rtwo",
++    ],
++    fn(raw) {
++      assert session_hints.clean(Prediction, raw) == ""
++    },
++  )
++  assert session_hints.clean(Recap, string.repeat("word ", 41)) == ""
++}
++
++pub fn hints_share_the_side_prefix_but_not_the_exchange_test_() -> albedo_property.Timed {
++  use <- albedo_property.within(60)
++  let reached = process.new_subject()
++  let h =
++    h.start(
++      [
++        h.text("The original answer."),
++        h.text("The latest answer."),
++        h.Reply([], h.Waits(reached, h.text_turn("private answer"))),
++        h.text("Task complete."),
++        h.text("show me the diff"),
++      ],
++      [],
++    )
++  let _ = h.say(h, "first task")
++  h.idle(h, 30_000)
++  let _ = h.say(h, "next task")
++  h.idle(h, 30_000)
++  let entries = h.transcript(h)
++  let assert Ok(last) = list.last(entries)
++  let assert Some(source) = last.source
++  let assert Ok(exchange) =
++    session.ask_side_question(h.session, h.uuid_v7(), "what changed?")
++  let assert Ok(release) = process.receive(reached, 5000)
++  assert session.generate_hint(h.session, SessionHintRequest(Recap, source.seq))
++    == "Task complete."
++  assert session.generate_hint(
++      h.session,
++      SessionHintRequest(Prediction, source.seq),
++    )
++    == "show me the diff"
++  let assert Ok(current) = session.capture(h.session)
++  assert current.side_question == Some(exchange)
++  process.send(release, Nil)
++  assert h.transcript(h) == entries
++  let assert [_, _, question, recap, prediction] = h.requests(h)
++  let prefix = list.take(question.input, list.length(question.input) - 1)
++  assert list.map(prefix, message_content.visible_assistant_text)
++    |> option.values
++    == ["The original answer.", "The latest answer."]
++  list.each([recap, prediction], fn(hint) {
++    assert hint.instructions == question.instructions
++    assert hint.tools == question.tools
++    assert hint.model == question.model
++    assert hint.options == question.options
++    assert list.take(hint.input, list.length(prefix)) == prefix
++    let assert [types.User(prompt)] = list.drop(hint.input, list.length(prefix))
++    assert string.contains(prompt, "session-hint")
++  })
++  assert list.last(recap.input) != list.last(prediction.input)
++  h.stop(h)
++}
++
++pub fn only_current_idle_answers_get_metered_hints_test_() -> albedo_property.Timed {
++  use <- albedo_property.within(60)
++  let reached = process.new_subject()
++  let h =
++    h.start(
++      [
++        h.text("The parser is ready."),
++        h.text("Parser done.\nTests next."),
++        h.text("run the tests"),
++        h.Reply([], h.Hangs(reached)),
++        h.text("Tests passed."),
++      ],
++      [],
++    )
++  let _ = h.say(h, "build the parser")
++  h.idle(h, 30_000)
++  let entries = h.transcript(h)
++  let assert Ok(last) = list.last(entries)
++  let assert Some(source) = last.source
++  let recap = SessionHintRequest(Recap, source.seq)
++  let prediction = SessionHintRequest(Prediction, source.seq)
++  assert session.generate_hint(
++      h.session,
++      SessionHintRequest(Recap, source.seq - 1),
++    )
++    == ""
++  assert session.generate_hint(h.session, recap) == "Parser done. Tests next."
++  assert session.generate_hint(h.session, prediction) == "run the tests"
++  assert h.transcript(h) == entries
++  let ledger = runtime.ledger(h.host)
++  assert session_side_question.has(ledger, h.id) == Ok(False)
++  let assert Ok(#(rows, _)) = requests.page(ledger, h.id, 0, 0, 10)
++  assert list.count(rows, fn(row) { row.kind == "side" }) == 2
++  let reply = process.new_subject()
++  process.send(h.session, session.GenerateHint(prediction, reply))
++  let assert Ok(Nil) = process.receive(reached, 5000)
++  assert session.generate_hint(h.session, prediction) == ""
++  let _ = h.say(h, "test it")
++  assert process.receive(reply, 5000) == Ok("")
++  h.idle(h, 30_000)
++  assert session.generate_hint(h.session, recap) == ""
++  assert list.length(h.requests(h)) == 5
++  h.stop(h)
++}
+diff --git a/apps/albedo/test/albedo/support/session_state_fixture.gleam b/apps/albedo/test/albedo/support/session_state_fixture.gleam
+index 2ee7b6c..0886abc 100644
+--- a/apps/albedo/test/albedo/support/session_state_fixture.gleam
++++ b/apps/albedo/test/albedo/support/session_state_fixture.gleam
+@@ -23,4 +23,5 @@ pub fn state(
+ ) -> session_state.State(Nil) {
+   session_state.State(
++    hints: [],
+     title_job: None,
+     title_revision: 0,
+diff --git a/docs/api-client.gen.md b/docs/api-client.gen.md
+index 8545a45..8647c9e 100644
+--- a/docs/api-client.gen.md
++++ b/docs/api-client.gen.md
+@@ -483,4 +483,12 @@ ACP sessions: only the editor that holds the attachment.
+ Recovery: `safe-read`.
+ 
++## generateSessionHint
++
++`POST /sessions/{session_id}/hints`
++
++Recovery: `no-automatic-replay`.
++
++ACP sessions: any client.
++
+ ## getHistory
+ 
+diff --git a/docs/http-sessions.md b/docs/http-sessions.md
+index 0f0179c..b9d933c 100644
+--- a/docs/http-sessions.md
++++ b/docs/http-sessions.md
+@@ -537,4 +537,22 @@ excerpt, not a fabricated tool invocation. The read-only `output.read_shell`
+ binding pages retained output for that session.
+ 
++## Session hints
++
++`POST /sessions/{session_id}/hints` asks for a short `recap` of an idle session
++or a `prediction` of what the person might type next. Send the `position` of the
++latest assistant entry in durable history, not a stream sequence. The daemon
++returns empty `text` if the session is busy, the position is stale or no hint is
++available.
++
++The model sees the same conversation as a [side question](#side-questions),
++including its current compaction. The request can reuse the prompt cache but may
++incur full input costs on a miss. It cannot execute tools or replace a side
++question.
++
++Discard a late reply if the session has changed or resumed work. Keep
++predictions in the draft until the person submits them. Generating a hint can
++incur model usage even though it does not start a turn or append to history. Do
++not automatically retry a lost response.
++
+ ## Side questions
+ 
+diff --git a/docs/openapi.yaml b/docs/openapi.yaml
+index c9a18cb..ff9893c 100644
+--- a/docs/openapi.yaml
++++ b/docs/openapi.yaml
+@@ -3806,4 +3806,48 @@ paths:
+       x-albedo-acp-other-clients: allowed
+       x-albedo-acp-reason: a visit records that a client looked
++  /sessions/{session_id}/hints:
++    post:
++      operationId: generateSessionHint
++      summary: Generate a recap or predict the next user message
++      tags:
++        - sessions
++      parameters:
++        - name: session_id
++          in: path
++          required: true
++          schema:
++            $ref: '#/components/schemas/ID'
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              $ref: '#/components/schemas/SessionHintRequest'
++      responses:
++        '200':
++          description: A hint for the latest assistant reply or empty text.
++          content:
++            application/json:
++              schema:
++                $ref: '#/components/schemas/SessionHint'
++        '400':
++          $ref: '#/components/responses/Problem400'
++        '401':
++          $ref: '#/components/responses/Problem401'
++        '403':
++          $ref: '#/components/responses/Problem403'
++        '404':
++          $ref: '#/components/responses/Problem404'
++        '405':
++          $ref: '#/components/responses/Problem405'
++        '406':
++          $ref: '#/components/responses/Problem406'
++        '503':
++          $ref: '#/components/responses/Problem503'
++      x-albedo-audience: client
++      x-albedo-go-client: false
++      x-albedo-recovery: no-automatic-replay
++      x-albedo-acp-other-clients: allowed
++      x-albedo-acp-reason: a hint neither starts a turn nor changes the session
+   /sessions/{session_id}/side-questions/{question_id}:
+     put:
+@@ -23889,4 +23933,27 @@ components:
+       required: [type, sequence, data]
+       additionalProperties: false
++    SessionHintKind:
++      type: string
++      enum: [recap, prediction]
++    SessionHintRequest:
++      type: object
++      description: Use the position of the latest assistant HistoryEntry.
++      properties:
++        kind:
++          $ref: '#/components/schemas/SessionHintKind'
++        position:
++          $ref: '#/components/schemas/Counter'
++      required: [kind, position]
++      additionalProperties: false
++    SessionHint:
++      type: object
++      properties:
++        text:
++          type: string
++          description:
++            Empty if the session is busy, the position is stale or generation is
++            unavailable.
++      required: [text]
++      additionalProperties: false
+     SideQuestionRequest:
+       type: object
+diff --git a/robot-docs/sessions.md b/robot-docs/sessions.md
+index 77218e2..dacc614 100644
+--- a/robot-docs/sessions.md
++++ b/robot-docs/sessions.md
+@@ -370,4 +370,20 @@ cancels its title worker, and Stop cancels an initial title only within the
+ captured input boundary. See [commands](commands.md).
+ 
++## Idle hints
++
++[`session_hints.gleam`](../apps/albedo/src/albedo/session/turns/session_hints.gleam)
++handles [recap and prediction requests](../docs/http-sessions.md#session-hints)
++for the latest idle answer. It passes the prepared composition and prompt pin to
++[`session_side_question.complete`](../apps/albedo/src/albedo/session/turns/session_side_question.gleam).
++This rebuilds the same provider-visible conversation as `/btw`, including saved
++compaction, instructions and tool definitions. Only the appended prompt differs.
++Neither path executes tools or appends to history. Hints do not create or
++replace the saved side question. Without a prepared composition they skip
++inference rather than booting a kernel.
++
++Each kind can have one supervised call in flight per session, with a 15-second
++deadline. The request ledger counts these calls as `side`. A new turn cancels
++them. Clients must still check that a reply is current before displaying it.
++
+ ## Related pages
+ 
+diff --git a/robot-docs/web.md b/robot-docs/web.md
+index 147418a..23dbe72 100644
+--- a/robot-docs/web.md
++++ b/robot-docs/web.md
+@@ -5,4 +5,15 @@ gateway or a paired iroh connection to the daemon. It shares session behavior
+ with the [terminal client](tui.md).
+ 
++## Web session hints
++
++[Chat](../web/src/lib/chat/Chat.svelte) can request a
++[session hint](../docs/http-sessions.md#session-hints) for a completed assistant
++entry in a visible, idle root chat with an empty draft. The
++[watcher](../web/src/lib/chat/hints.ts) cancels on activity and ignores late
++responses. It keeps the latest result or attempt per kind and session in this
++browser for up to seven days, checking the assistant entry ID on replay. Merely
++reading history does not start inference. These requests can cost model usage;
++they never append to the transcript or occupy the side-question panel.
++
+ ## Local live text timing
+ 
+diff --git a/web/scripts/tests/chat/hints.test.mjs b/web/scripts/tests/chat/hints.test.mjs
+new file mode 100644
+index 0000000..162891c
+--- /dev/null
++++ b/web/scripts/tests/chat/hints.test.mjs
+@@ -0,0 +1,95 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { dismissHint, watchHint } from '../../../src/lib/chat/hints.ts';
++
++const entry = { id: 'answer', position: 12 };
++function setup(t) {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const saved = new Map();
++  Object.defineProperty(globalThis, 'localStorage', {
++    configurable: true,
++    value: {
++      getItem: (k) => saved.get(k),
++      setItem: (k, v) => saved.set(k, v),
++    },
++  });
++  globalThis.window = new EventTarget();
++  const stops = [];
++  t.after(() => {
++    for (const stop of stops) stop();
++    delete globalThis.localStorage;
++    delete globalThis.window;
++  });
++  const requests = [];
++  const shown = [];
++  function generate(session, kind, position, signal) {
++    return new Promise((resolve) => {
++      requests.push({ session, kind, position, signal, resolve });
++    });
++  }
++  return {
++    requests,
++    shown,
++    watch(kind, fresh = true, tip = entry) {
++      const stop = watchHint('s', kind, tip, fresh, generate, (text) => {
++        if (text) shown.push(text);
++      });
++      stops.push(stop);
++      return stop;
++    },
++    async tick(ms) {
++      t.mock.timers.tick(ms);
++      await new Promise((resolve) => setImmediate(resolve));
++    },
++  };
++}
++
++test('a draft interrupts the idle delay; its full duration restarts when cleared', async (t) => {
++  const f = setup(t);
++  const stop = f.watch('recap');
++  await f.tick(239999);
++  stop();
++  f.watch('recap');
++  await f.tick(239999);
++  assert.equal(f.requests.length, 0);
++  await f.tick(1);
++  assert.equal(f.requests.length, 1);
++  assert.equal(f.requests[0].position, 12);
++  f.requests[0].resolve('Review the results.');
++  await f.tick(0);
++  f.watch('recap', false);
++  f.watch('recap', false, { ...entry, id: 'replacement' });
++  await f.tick(240000);
++  assert.equal(f.requests.length, 1);
++  assert.deepEqual(f.shown, ['Review the results.', 'Review the results.']);
++});
++
++test('resuming work aborts the request and ignores even a late success', async (t) => {
++  const f = setup(t);
++  const stop = f.watch('prediction');
++  await f.tick(0);
++  stop();
++  assert.ok(f.requests[0].signal.aborted);
++  f.requests[0].resolve('stale');
++  await f.tick(0);
++  f.watch('prediction');
++  await f.tick(0);
++  assert.equal(f.requests.length, 1);
++  assert.deepEqual(f.shown, []);
++});
++
++test('two views request once; dismissing a suggestion never spends another call', async (t) => {
++  const f = setup(t);
++  f.watch('prediction');
++  f.watch('prediction');
++  await f.tick(0);
++  f.requests[0].resolve('can you show me the diff?');
++  await f.tick(0);
++  dismissHint('s', 'prediction', entry.id);
++  const count = f.shown.length;
++  f.watch('prediction');
++  await f.tick(0);
++  assert.equal(f.requests.length, 1);
++  assert.equal(count, 2);
++  assert.equal(f.shown.length, count);
++});
+diff --git a/web/src/lib/api/messages.ts b/web/src/lib/api/messages.ts
+index 052ba55..f759692 100644
+--- a/web/src/lib/api/messages.ts
++++ b/web/src/lib/api/messages.ts
+@@ -3,4 +3,19 @@ import { apiClient, atHome, sessionKey, sessionTarget, unwrap } from './client';
+ import { getSession, requestedSession } from './sessions';
+ 
++export async function generateHint(
++  sessionId: string,
++  kind: components['schemas']['SessionHintKind'],
++  position: number,
++  signal: AbortSignal,
++): Promise<string> {
++  return unwrap(
++    await apiClient.POST('/sessions/{session_id}/hints', {
++      params: { path: { session_id: sessionId } },
++      body: { kind, position },
++      signal,
++    }),
++  ).text;
++}
++
+ /** One side question exchange: a question asked beside the session's turn, with its answer when it lands. */
+ export type SideQuestion = components['schemas']['SideQuestion'];
+diff --git a/web/src/lib/chat/Chat.svelte b/web/src/lib/chat/Chat.svelte
+index 0e45f80..9686430 100644
+--- a/web/src/lib/chat/Chat.svelte
++++ b/web/src/lib/chat/Chat.svelte
+@@ -82,4 +82,5 @@
+     browse,
+     copyText,
++    generateHint,
+     getSession,
+     getShellCommand,
+@@ -111,4 +112,5 @@
+   import { compose, drafts, finishNotes } from '../sessions/notes';
+   import { draftOf } from './drafts';
++  import { watchHint } from './hints';
+   import {
+     clipKind,
+@@ -893,4 +895,56 @@
+   );
+ 
++  // History alone may restore a hint, but only an observed completion can
++  // request one. Don't run background inference for parked canvas replicas.
++  let drafting = $state(true);
++  $effect(() => {
++    const draft = composerDraft;
++    return untrack(() =>
++      draft.subscribe(() => {
++        drafting = !!(
++          draft.text ||
++          draft.reading ||
++          draft.images.size ||
++          draft.files.size
++        );
++      }),
++    );
++  });
++  const hintEntry = $derived.by(() => {
++    if (
++      !session ||
++      session.parent_id ||
++      session.closed ||
++      session.moved ||
++      session.move_pending ||
++      !available ||
++      !settled ||
++      !onScreen ||
++      (!full && !layout.phone && !layout.split && layout.focus) ||
++      historyStatus !== 'ready' ||
++      view?.status?.phase !== 'idle' ||
++      transcript.blockingReason ||
++      transcript.live.length ||
++      transcript.pending.length ||
++      transcript.queueTotal ||
++      transcript.editing ||
++      userQuestions.waiting ||
++      drafting ||
++      going.length ||
++      terms.owed(session.provider_profile)
++    )
++      return null;
++    const entry = transcript.entries.at(-1);
++    return entry?.kind === 'assistant' &&
++      entry.turn_id &&
++      entry.phase !== 'commentary' &&
++      !transcript.failures[entry.turn_id]
++      ? entry
++      : null;
++  });
++  const freshReply = $derived(
++    !!hintEntry && hintEntry.turn_id === transcript.completedRun,
++  );
++
+   /** Where the reader had got to when they last looked away, while something came after it. */
+   let left = $state.raw<Seen | null>(lastSeen(initialSession));
+diff --git a/web/src/lib/chat/hints.ts b/web/src/lib/chat/hints.ts
+new file mode 100644
+index 0000000..6815d34
+--- /dev/null
++++ b/web/src/lib/chat/hints.ts
+@@ -0,0 +1,111 @@
++import type { components } from '../api.gen';
++
++type Kind = components['schemas']['SessionHintKind'];
++type Entry = Pick<components['schemas']['HistoryEntry'], 'id' | 'position'>;
++type Generate = (
++  session: string,
++  kind: Kind,
++  position: number,
++  signal: AbortSignal,
++) => Promise<string>;
++
++const prefix = 'albedo.hint.v1:';
++const lifetime = 7 * 24 * 60 * 60 * 1000;
++interface Saved {
++  id: string;
++  at: number;
++  text: string;
++}
++
++// Keep only the latest result per session and kind. A blank result also
++// remembers a decline, dismissal or failed attempt: never retry it on focus.
++const updates = new EventTarget();
++const fallback = new Map<string, Saved>();
++function read(key: string): Saved | undefined {
++  try {
++    const value = JSON.parse(localStorage.getItem(key) ?? 'null');
++    if (typeof value?.text === 'string' && Date.now() - value.at < lifetime)
++      return value;
++    if (value) localStorage.removeItem(key);
++  } catch {}
++  return fallback.get(key);
++}
++
++function save(key: string, id: string, text: string) {
++  const value = { id, at: Date.now(), text };
++  try {
++    localStorage.setItem(key, JSON.stringify(value));
++  } catch {
++    if (fallback.size >= 128) fallback.clear();
++    fallback.set(key, value);
++  }
++  updates.dispatchEvent(new Event(key));
++}
++
++function pruneHints() {
++  try {
++    for (const key of Object.keys(localStorage))
++      if (key.startsWith(prefix)) read(key);
++  } catch {}
++}
++
++if (typeof window !== 'undefined') pruneHints();
++
++export function dismissHint(session: string, kind: Kind, id: string) {
++  save(prefix + kind + ':' + session, id, '');
++}
++
++/** The caller owns the idle stretch. Disposing it invalidates even a reply
++ * that raced cancellation. A lock shares an attempt across windows and tabs. */
++export function watchHint(
++  session: string,
++  kind: Kind,
++  entry: Entry,
++  fresh: boolean,
++  generate: Generate,
++  show: (text: string) => void,
++) {
++  const key = prefix + kind + ':' + session;
++  const { id, position } = entry;
++  const controller = new AbortController();
++  const { signal } = controller;
++  let last: string | undefined;
++  const restore = () => {
++    const saved = read(key);
++    if (saved?.id !== id) return false;
++    if (saved.text !== last) show(saved.text);
++    last = saved.text;
++    return true;
++  };
++  const request = async () => {
++    if (signal.aborted || restore()) return;
++    save(key, id, '');
++    const text = await generate(session, kind, position, signal);
++    if (signal.aborted || !text) return;
++    save(key, id, text);
++  };
++  const start = async () => {
++    try {
++      if (navigator.locks)
++        await navigator.locks.request(key, { signal }, request);
++      else await request();
++    } catch {
++      // Hints are optional. A disconnected client must not replay a billed call.
++    }
++  };
++  const changed = (event: StorageEvent) => {
++    if (event.key === key) restore();
++  };
++  updates.addEventListener(key, restore);
++  window.addEventListener('storage', changed);
++  const timer =
++    !restore() && fresh
++      ? setTimeout(start, kind === 'recap' ? 240_000 : 0)
++      : undefined;
++  return () => {
++    updates.removeEventListener(key, restore);
++    window.removeEventListener('storage', changed);
++    clearTimeout(timer);
++    controller.abort();
++  };
++}
+diff --git a/web/src/lib/transcript/transcript.svelte.ts b/web/src/lib/transcript/transcript.svelte.ts
+index 2d73f1b..83eb06a 100644
+--- a/web/src/lib/transcript/transcript.svelte.ts
++++ b/web/src/lib/transcript/transcript.svelte.ts
+@@ -534,4 +534,6 @@ export class Transcript {
+   /** Whether the session is busy, so its newest turn is not signed off yet. */
+   running = $state(false);
++  /** A history read alone must not commission a new model request. */
++  completedRun = $state<string | null>(null);
+   /** The phase the stream last reported, fresher than the session list's. */
+   phase = $state<Phase | null>(null);
+@@ -1000,4 +1002,5 @@ export class Transcript {
+           break;
+         case 'turn_completed':
++          this.completedRun = event.data.run_id;
+           if (event.data.outcome)
+             this.#mergeOutcomes({ [event.data.run_id]: event.data.outcome });

@@ -1,0 +1,606 @@
+diff --git a/web/scripts/tests/ui/working-effect.test.mjs b/web/scripts/tests/ui/working-effect.test.mjs
+new file mode 100644
+index 000000000..c7583768b
+--- /dev/null
++++ b/web/scripts/tests/ui/working-effect.test.mjs
+@@ -0,0 +1,31 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { watchVisibility } from '../../../src/lib/nodes/working-effect.ts';
++
++test('the last crossing governs a working card until unmount', (t) => {
++  let notify;
++  let detached = false;
++  const canvas = {};
++  const shown = [];
++  globalThis.IntersectionObserver = class {
++    constructor(callback) {
++      notify = callback;
++    }
++    observe(target) {
++      assert.equal(target, canvas);
++    }
++    disconnect() {
++      detached = true;
++    }
++  };
++  t.after(() => delete globalThis.IntersectionObserver);
++  const stop = watchVisibility(canvas, (visible) => shown.push(visible));
++  const inside = { isIntersecting: true };
++  const outside = { isIntersecting: false };
++  notify([inside, outside]);
++  notify([outside, inside]);
++  stop();
++  notify([inside]);
++  assert.ok(detached);
++  assert.deepEqual(shown, [false, true, false]);
++});
+diff --git a/web/src/lib/chat/Chat.svelte b/web/src/lib/chat/Chat.svelte
+index 0909acb22..d5004f94c 100644
+--- a/web/src/lib/chat/Chat.svelte
++++ b/web/src/lib/chat/Chat.svelte
+@@ -245,6 +245,7 @@
+     handle,
+     chips,
+     glance,
++    scene,
+     rests = false,
+     onusage,
+     onopen,
+@@ -259,6 +260,8 @@
+     /** The window's chips, to sit under the composer instead of in its title bar. */
+     chips?: Snippet;
+     glance?: Snippet;
++    /** A canvas overview covers only the log, never the composer or its draft. */
++    scene?: Snippet;
+     rests?: boolean;
+     onusage?: (usage: Usage | null, entries: HistoryEntry[]) => void;
+     onopen?: (panel: Panel) => void;
+@@ -2245,6 +2248,7 @@
+   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the keys scroll a focused log) -->
+   <div
+     class="scroller nowheel"
++    inert={!!scene}
+     class:backfilled={pinned && fillsWindow}
+     class:following={pinned && running && overlayScrollbars}
+     bind:this={scroller}
+@@ -2814,6 +2818,11 @@
+     </div>
+   </div>
+ 
++  {#if scene}
++    <div class="scene" aria-hidden="true" style:bottom="{dockHeight}px">
++      {@render scene()}
++    </div>
++  {/if}
+   <div class="dock" bind:offsetHeight={dockHeight}>
+     {#if settled && !pinned && !editingRow && (farFromBottom || unseen)}
+       <button class="latest" onclick={latest}>
+@@ -3560,6 +3569,12 @@
+       animation: none;
+     }
+   }
++  .scene {
++    position: absolute;
++    inset: 0;
++    overflow: clip;
++    pointer-events: none;
++  }
+   /* The virtual list keeps the place of rows that resize above the view;
+      the browser's scroll anchoring would move it a second time. */
+   .scroller {
+diff --git a/web/src/lib/nodes/SessionNode.svelte b/web/src/lib/nodes/SessionNode.svelte
+index 53cf85236..5c1e5fed3 100644
+--- a/web/src/lib/nodes/SessionNode.svelte
++++ b/web/src/lib/nodes/SessionNode.svelte
+@@ -34,6 +34,8 @@
+   import BrowsersButton from '../BrowsersButton.svelte';
+   import Icon from '../ui/foundation/Icon.svelte';
+   import Button from '../ui/parts/Button.svelte';
++  import WorkingEffect from './WorkingEffect.svelte';
++  import { motion } from '../transcript/live.svelte';
+   import WindowFrame from './WindowFrame.svelte';
+ 
+   let { id, data, selected }: WindowProps<SessionWindow> = $props();
+@@ -53,6 +55,24 @@
+   const distant = $derived(
+     dynamic && !selected && !blocked && board && board.canvasZoomOf(id) < 0.45,
+   );
++  const animation = $derived.by(() => {
++    if (
++      !prefs.workingAnimations ||
++      !working ||
++      selected ||
++      blocked ||
++      popup ||
++      motion.reduced ||
++      board?.expanded === id ||
++      !board?.placedOf(id)
++    )
++      return 'off';
++    if (prefs.workingBackground !== 'compare') return prefs.workingBackground;
++    const modes = ['mosaic', 'hills', 'waves'] as const;
++    return modes[
++      data.sessionId.charCodeAt(data.sessionId.length - 1) % modes.length
++    ];
++  });
+   const docked = (chip: ChipKind) => !board?.hasChip(id, chip);
+   // compact composer moves model and context up, unless bars are compact too, then the composer rests
+   const raised = $derived(prefs.compactComposer && !prefs.compactBars);
+@@ -267,6 +287,11 @@
+   )}{#if prefs.compactBars}{@render terminal()}{/if}{/snippet}
+ {#snippet resting()}{@render context(true)}{/snippet}
+ 
++{#snippet wave()}<WorkingEffect mode="header" />{/snippet}
++{#snippet scene()}
++  <WorkingEffect mode={animation} />
++{/snippet}
++
+ <WindowFrame
+   {id}
+   selected={!!selected}
+@@ -278,6 +303,7 @@
+   banner={dynamic && session
+     ? {
+         distant: !!distant,
++        wave: animation === 'header' ? wave : undefined,
+         colour: prefs.sessionColours ? sessionColour(session.id) : undefined,
+         status: prefs.headerKaomoji && working && !blocked ? status : undefined,
+       }
+@@ -291,6 +317,7 @@
+       sessionId={data.sessionId}
+       {session}
+       windowId={id}
++      scene={animation === 'off' || animation === 'header' ? undefined : scene}
+       chips={raised ? undefined : below}
+       glance={rests ? resting : undefined}
+       {rests}
+diff --git a/web/src/lib/nodes/WindowFrame.svelte b/web/src/lib/nodes/WindowFrame.svelte
+index c7dbfd64d..1eb4cdd18 100644
+--- a/web/src/lib/nodes/WindowFrame.svelte
++++ b/web/src/lib/nodes/WindowFrame.svelte
+@@ -41,7 +41,12 @@
+     place?: string;
+     leading?: Snippet;
+     /** Give an unselected window a second line for its title and optional status. */
+-    banner?: { distant?: boolean; colour?: string; status?: Snippet };
++    banner?: {
++      distant?: boolean;
++      colour?: string;
++      status?: Snippet;
++      wave?: Snippet;
++    };
+     meta?: Snippet;
+     /** Buttons of the view's own that join the window's, as small ghost Buttons before its menu. */
+     tools?: Snippet<[prominent: boolean]>;
+@@ -167,6 +172,7 @@
+     class:two-lines={prominent && banner?.distant && fit < 46}
+     style:--fit={prominent && Number.isFinite(fit) ? `${fit}px` : undefined}
+     class:prominent
++    class:wave={prominent && !!banner?.wave}
+     class:coloured={prominent && !!banner?.colour}
+     style:--session-colour={prominent ? banner?.colour : undefined}
+     class:unread-attention={attention}
+@@ -174,6 +180,7 @@
+     ondblclick={dblclick}
+     {@attach bearings}
+   >
++    {#if prominent}{@render banner?.wave?.()}{/if}
+     {#if leading || prominent || unread}
+       <div class="project" title={place}>
+         {@render leading?.()}
+@@ -470,6 +477,12 @@
+     padding-bottom: calc(var(--headline-height) - 2 * var(--space-3));
+     background: var(--field);
+   }
++  header.prominent.wave {
++    --window-header-size: calc(
++      var(--bar-height) + var(--headline-height) + 18px
++    );
++    padding-bottom: calc(var(--headline-height) - 2 * var(--space-3) + 18px);
++  }
+   header.coloured {
+     background: color-mix(in oklab, var(--session-colour) 12%, var(--surface));
+   }
+diff --git a/web/src/lib/nodes/WorkingEffect.svelte b/web/src/lib/nodes/WorkingEffect.svelte
+new file mode 100644
+index 000000000..1191b6e81
+--- /dev/null
++++ b/web/src/lib/nodes/WorkingEffect.svelte
+@@ -0,0 +1,83 @@
++<!-- A busy card mounts this inside its header or its transcript, never over the composer. -->
++<script module lang="ts">
++  // One 15 fps clock, only while a card is in view and the tab is visible.
++  const frames = new Set<(time: number) => void>();
++  let timer: number | undefined;
++  function tick() {
++    const now = performance.now();
++    for (const draw of frames) draw(now);
++  }
++  function sync() {
++    window.clearInterval(timer);
++    if (!document.hidden && frames.size)
++      timer = window.setInterval(tick, 1000 / 15);
++  }
++  function animate(draw: (time: number) => void) {
++    frames.add(draw);
++    if (frames.size === 1) {
++      document.addEventListener('visibilitychange', sync);
++      sync();
++    }
++    if (!document.hidden) draw(performance.now());
++    return () => {
++      frames.delete(draw);
++      if (!frames.size) {
++        document.removeEventListener('visibilitychange', sync);
++        sync();
++      }
++    };
++  }
++</script>
++
++<script lang="ts">
++  import { motion } from '../transcript/live.svelte';
++  import { painter, watchVisibility, type WorkingMode } from './working-effect';
++
++  let { mode = 'header' }: { mode?: WorkingMode } = $props();
++  let canvas = $state<HTMLCanvasElement>();
++  let width = $state(0);
++  let height = $state(0);
++  let visible = $state(false);
++  let opaque = $state(false);
++
++  $effect(() => {
++    if (!canvas) return;
++    return watchVisibility(canvas, (shown) => (visible = shown));
++  });
++
++  $effect(() => {
++    if (!canvas || !visible || !width || !height || mode === 'off') return;
++    const draw = painter(canvas, width, height, mode);
++    opaque = !!draw && mode !== 'header';
++    if (draw) return animate(draw);
++  });
++</script>
++
++{#if mode !== 'off' && !motion.reduced}
++  <canvas
++    class="working-effect"
++    class:header={mode === 'header'}
++    class:opaque
++    aria-hidden="true"
++    bind:this={canvas}
++    bind:clientWidth={width}
++    bind:clientHeight={height}
++  ></canvas>
++{/if}
++
++<style>
++  .working-effect {
++    color: var(--session-colour, var(--accent));
++    position: absolute;
++    inset: 0;
++    width: 100%;
++    height: 100%;
++    pointer-events: none;
++  }
++  .opaque {
++    background: var(--surface);
++  }
++  .header {
++    mask-image: linear-gradient(to top, black 12px, transparent 30px);
++  }
++</style>
+diff --git a/web/src/lib/nodes/working-effect.ts b/web/src/lib/nodes/working-effect.ts
+new file mode 100644
+index 000000000..4c2aec475
+--- /dev/null
++++ b/web/src/lib/nodes/working-effect.ts
+@@ -0,0 +1,183 @@
++export type WorkingMode = 'off' | 'header' | 'mosaic' | 'hills' | 'waves';
++
++/** One canvas can cross both ways before the browser delivers the batch. */
++export function watchVisibility(
++  canvas: HTMLCanvasElement,
++  show: (visible: boolean) => void,
++) {
++  let active = true;
++  const observer = new IntersectionObserver((entries) => {
++    if (active) show(entries[entries.length - 1].isIntersecting);
++  });
++  observer.observe(canvas);
++  return () => {
++    active = false;
++    observer.disconnect();
++    show(false);
++  };
++}
++
++type Context = CanvasRenderingContext2D;
++type Inks = { ink: string; second: string; mono: string };
++
++/** Prepare one scene per visible size, not per frame. Large or zoomed windows
++ * stretch the same bounded grid instead of drawing ever more dots. */
++export function painter(
++  canvas: HTMLCanvasElement,
++  width: number,
++  height: number,
++  mode: Exclude<WorkingMode, 'off'>,
++) {
++  const g = canvas.getContext('2d');
++  if (!g) return;
++  const w = Math.min(width, mode === 'header' ? 1280 : 640);
++  const h = Math.min(height, 480);
++  const ratio = Math.min(2, devicePixelRatio);
++  canvas.width = Math.round(w * ratio);
++  canvas.height = Math.round(h * ratio);
++  g.scale(ratio, ratio);
++
++  const style = getComputedStyle(canvas);
++  return (time: number) => {
++    const inks = {
++      ink: style.color,
++      second: style.getPropertyValue('--success'),
++      mono: style.getPropertyValue('--mono'),
++    };
++    const phase = time / 5600;
++    g.clearRect(0, 0, w, h);
++    if (mode === 'mosaic') mosaic(g, w, h, phase, inks);
++    else if (mode === 'waves') waves(g, w, h, phase, inks);
++    else if (mode === 'hills') hills(g, w, h, phase, inks);
++    else header(g, w, h, phase, inks);
++  };
++}
++
++const tau = Math.PI * 2;
++const clamp = (n: number) => Math.max(0, Math.min(n, 1));
++function grain(x: number, y: number) {
++  const h = Math.sin(x * 35.731 + y * 63.729) * 7302.315;
++  return h - Math.floor(h);
++}
++
++function hills(g: Context, w: number, h: number, t: number, d: Inks) {
++  const a = t * tau,
++    step = w < 260 ? 4 : Math.max(5, Math.ceil(Math.sqrt((w * h) / 4800)));
++  for (let x = step / 2; x < w; x += step) {
++    const u = (tau * x) / w;
++    const ridge1 =
++      h * (0.5 + 0.13 * Math.sin(u + a) + 0.05 * Math.cos(2 * u - a));
++    const ridge2 =
++      h *
++      (0.61 + 0.105 * Math.cos(0.85 * u - a) + 0.07 * Math.sin(u * 1.65 + a));
++    for (let y = step / 2; y < h; y += step) {
++      const r = y - ridge1,
++        b = y - ridge2;
++      const first = Math.exp(-Math.abs(r) / (r < 0 ? 3 : h * 0.19));
++      const second = Math.exp(-Math.abs(b) / (b < 0 ? 4 : h * 0.22));
++      const spark =
++        grain(x, y) > 0.96 ? 0.28 * (0.55 + 0.45 * Math.sin(a + x + y)) : 0;
++      const k = Math.max(first, second, spark);
++      if (k < 0.1) continue;
++      g.fillStyle = second > first ? d.ink : d.second;
++      g.globalAlpha = 0.12 + 0.83 * k;
++      g.beginPath();
++      g.arc(x, y, step * (0.09 + k * 0.27), 0, tau);
++      g.fill();
++    }
++  }
++}
++function waves(g: Context, w: number, h: number, t: number, d: Inks) {
++  const dx = w < 260 ? 9 : 11,
++    dy = dx + 2;
++  g.textAlign = 'center';
++  g.textBaseline = 'middle';
++  g.font = `500 ${dx + 2}px ${d.mono}`;
++  for (let y = dy / 2; y < h; y += dy)
++    for (let x = dx / 2; x < w; x += dx) {
++      const r =
++        Math.hypot(x - w * 0.5, (y - h * 0.5) * 1.55) / Math.max(100, w * 0.51);
++      const seed = grain(x, y),
++        angle = Math.atan2(y - h * 0.5, x - w * 0.5);
++      const wave =
++        0.5 +
++        0.5 *
++          Math.cos(
++            tau * (1.64 * r - t) +
++              0.37 * Math.sin(angle * 4 + tau * t) +
++              seed * 0.45,
++          );
++      const intensity =
++        (0.14 + Math.pow(wave, 3) * 0.8) *
++        clamp((1.24 - r) * 2) *
++        (0.63 + seed * 0.42);
++      if (intensity < 0.055) continue;
++      g.globalAlpha = clamp(intensity + 0.08);
++      g.fillStyle = seed > 0.65 ? d.second : d.ink;
++      g.fillText('·:∘+*x#'[Math.min(6, Math.floor(intensity * 7))], x, y);
++    }
++}
++function header(g: Context, w: number, h: number, t: number, d: Inks) {
++  const step = w < 240 ? 4 : 5;
++  const phase = t * 1.5;
++  for (let x = 0; x < w; x += step) {
++    const u = x / w,
++      front = tau * (u - phase);
++    const crest = (0.5 + 0.5 * Math.cos(front)) ** 4;
++    const echo = (0.5 + 0.5 * Math.cos(front + 1.5)) ** 7;
++    const shimmer = 0.5 + 0.5 * Math.cos(front * 3);
++    const height =
++      Math.min(h, 72) * (0.06 + 0.39 * crest + 0.12 * echo + 0.04 * shimmer);
++    for (let y = 0; y < height; y += step) {
++      const seed = grain(x, y);
++      g.fillStyle =
++        Math.cos(front + 0.5 + seed * 1.2 - y * 0.05) > 0.4 ? d.second : d.ink;
++      g.globalAlpha =
++        (1 - y / height) ** 1.3 *
++        (0.14 + 0.65 * crest + 0.26 * echo + 0.1 * shimmer) *
++        (0.68 + 0.32 * seed);
++      g.fillRect(x, h - step - y, step - 1, step - 1);
++    }
++  }
++}
++
++// Dissolve the silhouette of a short exchange. The grid never samples real
++// messages, even on a card with a transcript open beneath it.
++function silhouette(x: number, y: number, columns: number, seed: number) {
++  const right = columns - 3;
++  const left = Math.floor(columns * 0.24);
++  if (x >= left && x < right && y >= 2 && y < 11) {
++    const text =
++      x >= left + 1 &&
++      x < right - 1 &&
++      (y === 4 || (y === 7 && x < columns * 0.72));
++    return text ? 0.78 + 0.22 * seed : 0.49;
++  }
++  const row = y - 13;
++  if (row < 0 || row >= 11 || row % 3 === 2 || x < 2 || x >= right) return 0;
++  if (row >= 9 && x > columns * 0.6) return 0;
++  return seed ** 1.4 * (row % 3 === 0 ? 0.9 : 0.5);
++}
++
++function mosaic(g: Context, w: number, h: number, t: number, d: Inks) {
++  const step = w < 250 ? 5 : 7;
++  const phase = t * tau;
++  for (let y = 0; y < h; y += step)
++    for (let x = 0; x < w; x += step) {
++      const seed = grain(x, y);
++      const front =
++        phase - tau * ((x / w) * 0.85 + (y / h) * 0.23) + seed * 0.86;
++      const shimmer = (Math.cos(front) + 1) * 0.5;
++      const fog = Math.pow(shimmer, 5);
++      const ink = silhouette(x / step, y / step, w / step, seed);
++      const alpha =
++        (0.02 + 0.14 * fog) * seed +
++        ink * (0.68 - 0.48 * shimmer) +
++        fog * seed * 0.36;
++      if (alpha < 0.045) continue;
++      g.globalAlpha = clamp(alpha);
++      g.fillStyle = seed > 0.7 ? d.second : d.ink;
++      const size = Math.round((step - 1) * (1 - 0.52 * fog * seed));
++      g.fillRect(x, y, size, size);
++    }
++}
+diff --git a/web/src/lib/settings/BrowserSettings.svelte b/web/src/lib/settings/BrowserSettings.svelte
+index 34ecd2406..7ee3535f7 100644
+--- a/web/src/lib/settings/BrowserSettings.svelte
++++ b/web/src/lib/settings/BrowserSettings.svelte
+@@ -7,6 +7,7 @@
+   import Field from '../ui/parts/Field.svelte';
+   import Icon from '../ui/foundation/Icon.svelte';
+   import Input from '../ui/parts/Input.svelte';
++  import Select from '../ui/parts/Select.svelte';
+   import Segmented from '../ui/parts/Segmented.svelte';
+   import Switch from '../ui/parts/Switch.svelte';
+   import { copyText } from '../api';
+@@ -100,6 +101,7 @@
+     | 'separateWorking'
+     | 'pinWorking'
+     | 'pinArchived'
++    | 'workingAnimations'
+     | 'dynamicHeaders'
+     | 'headerKaomoji'
+     | 'sessionColours'
+@@ -1279,6 +1281,36 @@
+         'tint expanded session headers on the canvas.',
+       )}
+     </SettingsPanel>
++    <SettingsPanel summary="working animations">
++      {@render toggle(
++        'workingAnimations',
++        'working animations',
++        'animate unselected canvas chats during a turn. selecting a chat reveals the transcript. reduced motion turns effects off.',
++      )}
++      <div class="row">
++        <Field
++          label="background"
++          help="header only uses dynamic headers. compare varies the effect by session."
++        >
++          {#snippet control({ id, describedby })}
++            <div class="fit">
++              <Select
++                {id}
++                aria-describedby={describedby}
++                disabled={!prefs.workingAnimations}
++                bind:value={prefs.workingBackground}
++              >
++                <option value="header">header only</option>
++                <option value="mosaic">pixel dissolve</option>
++                <option value="hills">dot matrix</option>
++                <option value="waves">glyph ripple</option>
++                <option value="compare">compare</option>
++              </Select>
++            </div>
++          {/snippet}
++        </Field>
++      </div>
++    </SettingsPanel>
+     <SettingsPanel summary="chat windows">
+       {@render toggle(
+         'replySuggestions',
+diff --git a/web/src/lib/ui/prefs.svelte.ts b/web/src/lib/ui/prefs.svelte.ts
+index c68de2515..68c722fa0 100644
+--- a/web/src/lib/ui/prefs.svelte.ts
++++ b/web/src/lib/ui/prefs.svelte.ts
+@@ -21,6 +21,14 @@ import {
+ 
+ export { FONT_FALLBACK, fontStack };
+ 
++export const WORKING_BACKGROUNDS = [
++  'header',
++  'mosaic',
++  'hills',
++  'waves',
++  'compare',
++] as const;
++export type WorkingBackground = (typeof WORKING_BACKGROUNDS)[number];
+ export type Theme = 'system' | 'light' | 'dark';
+ export type ModelNames = 'ids' | 'lowercase' | 'names';
+ export const MODEL_NAMES: ModelNames[] = ['ids', 'lowercase', 'names'];
+@@ -152,6 +160,8 @@ interface Saved {
+   separateWorking: boolean;
+   pinWorking: boolean;
+   pinArchived: boolean;
++  workingAnimations: boolean;
++  workingBackground: WorkingBackground;
+   dynamicHeaders: boolean;
+   headerKaomoji: boolean;
+   sessionColours: boolean;
+@@ -290,6 +300,8 @@ function load(): Saved {
+     separateWorking: true,
+     pinWorking: true,
+     pinArchived: true,
++    workingAnimations: true,
++    workingBackground: 'header',
+     dynamicHeaders: true,
+     headerKaomoji: true,
+     sessionColours: true,
+@@ -333,6 +345,11 @@ function load(): Saved {
+         separateWorking: saved.separateWorking !== false,
+         pinWorking: saved.pinWorking !== false,
+         pinArchived: saved.pinArchived !== false,
++        workingAnimations: saved.workingAnimations !== false,
++        workingBackground:
++          WORKING_BACKGROUNDS.find(
++            (value) => value === saved.workingBackground,
++          ) ?? 'header',
+         dynamicHeaders: saved.dynamicHeaders !== false,
+         headerKaomoji: saved.headerKaomoji !== false,
+         sessionColours: saved.sessionColours !== false,
+@@ -402,6 +419,8 @@ class Prefs {
+   separateWorking = $state(this.#saved.separateWorking);
+   pinWorking = $state(this.#saved.pinWorking);
+   pinArchived = $state(this.#saved.pinArchived);
++  workingAnimations = $state(this.#saved.workingAnimations);
++  workingBackground = $state(this.#saved.workingBackground);
+   dynamicHeaders = $state(this.#saved.dynamicHeaders);
+   headerKaomoji = $state(this.#saved.headerKaomoji);
+   sessionColours = $state(this.#saved.sessionColours);
+@@ -476,6 +495,8 @@ class Prefs {
+           separateWorking: this.separateWorking,
+           pinWorking: this.pinWorking,
+           pinArchived: this.pinArchived,
++          workingAnimations: this.workingAnimations,
++          workingBackground: this.workingBackground,
+           dynamicHeaders: this.dynamicHeaders,
+           headerKaomoji: this.headerKaomoji,
+           sessionColours: this.sessionColours,

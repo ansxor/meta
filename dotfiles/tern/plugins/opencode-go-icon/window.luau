@@ -1,0 +1,1 @@
+-- Styles only; Tern needs an entry to load the package.

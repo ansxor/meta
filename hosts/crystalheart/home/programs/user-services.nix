@@ -43,10 +43,15 @@ let
     exec ${pkgs.t3code}/bin/t3 "$@"
   '';
   tern = "${home}/.local/bin/tern";
+  ovnfs = lib.getExe (pkgs.callPackage ../../../../pkgs/ovnfs/package.nix { });
   agentDesktop = pkgs.writeShellScript "agent-desktop" ''
     set -eu
+    export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=Openbox
+    export TERN_DAEMON_SOCKET="$RUNTIME_DIRECTORY/tern.sock"
     printf '%s\n' "DISPLAY=$DISPLAY" "XAUTHORITY=$XAUTHORITY" \
-      "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" > "$RUNTIME_DIRECTORY/environment"
+      "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" \
+      "XDG_SESSION_TYPE=$XDG_SESSION_TYPE" "XDG_CURRENT_DESKTOP=$XDG_CURRENT_DESKTOP" \
+      "TERN_DAEMON_SOCKET=$TERN_DAEMON_SOCKET" > "$RUNTIME_DIRECTORY/environment"
     NOTIFY_SOCKET="$READY_SOCKET" ${pkgs.systemd}/bin/systemd-notify --ready
     unset READY_SOCKET
     exec ${pkgs.systemd}/bin/systemd-inhibit --what=idle:sleep \
@@ -62,37 +67,21 @@ let
   '';
   agentEnvironment = {
     Slice = "agents.slice";
-    Environment = [
-      "PATH=${home}/.local/share/mise/shims:${basePath}"
-      "XDG_SESSION_TYPE=x11"
-      "XDG_CURRENT_DESKTOP=Openbox"
-      "TERN_DAEMON_SOCKET=%t/agent-desktop/tern.sock"
-    ];
+    Environment = [ "PATH=${home}/.local/share/mise/shims:${basePath}" ];
     UnsetEnvironment = "WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK GDK_BACKEND QT_QPA_PLATFORM";
     Restart = "on-failure";
     RestartSec = 10;
   };
-  agentServer = name: command: {
-    Unit = {
-      Description = "${name} on the private agent desktop";
-      BindsTo = [ "agent-desktop.service" ];
-      PartOf = [ "agent-desktop.service" ];
-      After = [ "agent-desktop.service" ];
-    };
-    Service = agentEnvironment // {
-      Type = "exec";
-      EnvironmentFile = "%t/agent-desktop/environment";
-      ExecStart = toString (
-        pkgs.writeShellScript name ''
-          set -eu
-          ip=$(${pkgs.tailscale}/bin/tailscale ip -4)
-          test -n "$ip"
-          exec ${command}
-        ''
-      );
-    };
-  };
-
+  serveOnTailnet =
+    name: command:
+    toString (
+      pkgs.writeShellScript name ''
+        set -eu
+        ip=$(${pkgs.tailscale}/bin/tailscale ip -4)
+        test -n "$ip"
+        exec ${command}
+      ''
+    );
   # Menu launches must run as a systemd service named app-gnome-steam@<x>, like
   # the autostart unit below: that name gives xdg-desktop-portal the app id
   # "steam", so the saved RemoteDesktop approval applies. A scope does not
@@ -130,6 +119,34 @@ in
 
   home.packages = [ agentT3 ];
 
+  xdg.configFile."bloom/away.d/lighting".source = pkgs.writeShellScript "bloom-away-lighting" ''
+    set -eu
+    rgb() {
+      ${pkgs.coreutils}/bin/timeout 5 ${pkgs.openrgb}/bin/openrgb --client 127.0.0.1:6742 "$@"
+    }
+    rgb --save-profile bloom-away-restore
+    trap 'rgb --profile bloom-away-restore' EXIT
+    rgb --color 000000
+    read -r _ || :
+  '';
+
+  xdg.configFile."bloom/away.d/quiet-power".source = pkgs.writeShellScript "bloom-quiet-power" ''
+    set -eu
+    unit="agent-night-power@$XDG_SESSION_ID.service"
+    power() {
+      ${pkgs.coreutils}/bin/timeout 5 ${pkgs.systemd}/bin/systemctl --system --no-ask-password --quiet "$1" "$unit"
+    }
+    if power is-active; then
+      exit 0
+    else
+      status=$?
+      [[ $status == 3 ]] || exit "$status"
+    fi
+    trap 'power stop' EXIT
+    power start
+    read -r _ || :
+  '';
+
   systemd.user.slices.agents.Slice.CPUQuota = "300%";
 
   systemd.user.services = {
@@ -150,25 +167,63 @@ in
       };
     };
 
-    agent-t3 =
-      lib.recursiveUpdate
-        (agentServer "agent-t3-server" ''${agentT3}/bin/agent-t3 serve --host "$ip" --port 3773'')
-        {
-          # The headless startup banner includes a pairing credential.
-          Service.StandardOutput = "null";
-          Service.SuccessExitStatus = 130;
-        };
+    agent-t3 = {
+      Unit = {
+        Description = "T3 on the private agent desktop";
+        BindsTo = [ "agent-desktop.service" ];
+        PartOf = [ "agent-desktop.service" ];
+        After = [ "agent-desktop.service" ];
+      };
+      Service = agentEnvironment // {
+        Type = "exec";
+        EnvironmentFile = "%t/agent-desktop/environment";
+        ExecStart = serveOnTailnet "agent-t3-server" ''${agentT3}/bin/agent-t3 serve --host "$ip" --port 3773'';
+        # The headless startup banner includes a pairing credential.
+        StandardOutput = "null";
+        SuccessExitStatus = 130;
+      };
+    };
 
-    tern-remote =
-      lib.recursiveUpdate
-        (agentServer "tern-remote" ''
+    tern-remote = {
+      Unit = {
+        Description = "Tern remote on Tailscale";
+        ConditionFileIsExecutable = tern;
+        After = [ "agent-desktop.service" ];
+        PartOf = [ "agent-desktop.service" ];
+      };
+      Service = agentEnvironment // {
+        Type = "exec";
+        EnvironmentFile = "-%t/agent-desktop/environment";
+        ExecStart = serveOnTailnet "tern-remote" ''
           ${tern} remote serve --user --state-dir ${home}/.config/tern \
-            --listen "$ip:8376" --relay none
-        '')
-        {
-          Unit.ConditionFileIsExecutable = tern;
-          Service.RestartPreventExitStatus = 2;
-        };
+            --listen "$ip:8376" --relay none --no-stun --no-portmap
+        '';
+        RestartPreventExitStatus = 2;
+      };
+      Install.WantedBy = [ "bloom-session.target" ];
+    };
+
+    # Mounts ~/checkouts at login. Otherwise the daemon starts only with the
+    # first ovnfs command, and until then every checkout looks deleted.
+    ovnfs = {
+      Unit = {
+        Description = "ovnfs checkouts mount";
+        # Replacing the daemon would unmount checkouts that agents are using.
+        X-SwitchMethod = "keep-old";
+      };
+      Service = {
+        # `start` succeeds when an ovnfs command already started the daemon.
+        Type = "oneshot";
+        RemainAfterExit = true;
+        Environment = [ "PATH=/run/wrappers/bin:${basePath}" ];
+        ExecStart = "${ovnfs} start";
+        # A busy mount refuses the first stop; systemd's SIGTERM is the second,
+        # which forces it.
+        ExecStop = "-${ovnfs} stop";
+        TimeoutStopSec = 10;
+      };
+      Install.WantedBy = [ "default.target" ];
+    };
 
     # Silent Steam at login. The unit name follows the systemd app naming
     # convention (app-<launcher>-<app id>@<instance>.service), which is how

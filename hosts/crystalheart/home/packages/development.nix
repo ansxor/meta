@@ -1,5 +1,15 @@
-{ pkgs, ... }:
+{ inputs, pkgs, ... }:
 
+let
+  # Newer nixpkgs' Radicle; see nixpkgs-radicle in flake.nix. Every Radicle 1.x
+  # is marked insecure: node traffic is unencrypted and peers can be
+  # impersonated, so use it for public repositories only until Radicle 2.
+  # https://radicle.dev/2026/09/23/disclosure-of-vulnerability-in-network-protocol.html
+  radiclePkgs = import inputs.nixpkgs-radicle {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    config.permittedInsecurePackages = [ "radicle-node-1.12.0" ];
+  };
+in
 {
   home.packages = with pkgs; [
     # Editors
@@ -89,12 +99,14 @@
     stripe-cli
     github-cli
     gh
+    (callPackage ../../../../pkgs/tg/package.nix { })
     act
     ngrok
     upterm
     mkcert
     just
     jujutsu
+    radiclePkgs.radicle-node
     fossil
     git-filter-repo
     git-crypt

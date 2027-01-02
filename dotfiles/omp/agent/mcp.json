@@ -1,4 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/src/config/mcp-schema.json",
-  "mcpServers": {}
+  "mcpServers": {
+    "bloom": {
+      "platforms": ["linux"],
+      "command": "bloom-mcp",
+      "args": ["--name", "omp"],
+      "env": {
+        "PI_SESSION_ID": "${PI_SESSION_ID:-}",
+        "WAYLAND_DISPLAY": "${WAYLAND_DISPLAY:-}",
+        "BLOOM_AGENT_SOCKET": "${BLOOM_AGENT_SOCKET:-}"
+      },
+      "timeout": 310000
+    }
+  }
 }

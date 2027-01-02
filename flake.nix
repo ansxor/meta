@@ -41,6 +41,20 @@
     # Wine is not cached yet. Drop this input when `nixpkgs` has Wine >= 11.21.
     nixpkgs-wine.url = "github:NixOS/nixpkgs/f4a03c008967841f2a0b3cb7c436fc6fc31671f6";
 
+    # Newer yt-dlp for both hosts (hosts/*/home/packages/media.nix). Our main
+    # nixpkgs lock has yt-dlp 2026.08.19, and yt-dlp breaks whenever a site
+    # changes its pages, so it needs to move independently of a full system
+    # update. Pinned to a nixos-unstable commit with yt-dlp 2026.12.12;
+    # pinning the rev keeps `nix flake update` from moving it. Drop this
+    # input when our main nixpkgs has yt-dlp >= 2026.12.12.
+    nixpkgs-ytdlp.url = "github:NixOS/nixpkgs/08188e72276848880a783b2a36619fe3766f3173";
+
+    # Radicle 1.12.0 (hosts/crystalheart/home/packages/development.nix). Our
+    # main nixpkgs lock has 1.10.3, which lacks the 1.11.0 security fixes for
+    # issues, patches and identities. Pinned to a nixpkgs master commit. Drop
+    # this input when our main nixpkgs has radicle-node >= 1.12.0.
+    nixpkgs-radicle.url = "github:NixOS/nixpkgs/264dfb47dc324434b196d7605d5fd50cfe2e9bed";
+
     # BizHawk's own Nix expression (pkgs/bizhawk); not a flake.
     bizhawk = {
       url = "github:TASEmulators/BizHawk";
@@ -74,20 +88,44 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # OpenClaw gateway + Home Manager module (hosts/crystalheart/home/programs/openclaw.nix).
-    # Keeps its own nixpkgs: its Node 24.22.1 fallback binary segfaults when
-    # autoPatchelf'd with our newer toolchain (glibc/gcc 16, patchelf 0.19.2).
-    nix-openclaw = {
-      url = "github:openclaw/nix-openclaw";
-      inputs.home-manager.follows = "home-manager";
-    };
-
     # Save sync, game locks and handoffs (modules/nixos/game-handoff.nix,
     # hosts/crystalheart/home/programs/game-handoff.nix). Local repo: commit there, then
     # `nix flake update game-handoff`.
     game-handoff = {
       url = "git+file:///home/answer/Workspace/game-handoff";
       inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # CrystalHeart's default GDM session. Refresh after a Bloom commit with `nix flake update bloom`.
+    bloom = {
+      url = "git+file:///home/answer/Workspace/gnome-but-good?ref=main";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # Locally patched dqxclarity (pkgs/dqx). Commit in ~/Workspace/dqxclarity,
+    # then `nix flake update dqxclarity`.
+    dqxclarity = {
+      url = "git+file:///home/answer/Workspace/dqxclarity";
+      flake = false;
+    };
+
+    # Bare-metal HSA/HIP Hy-MT3-1.8B + resident LFM3-1.7B engine + DQX lore graph
+    # (hosts/crystalheart/home/packages/gaming.nix). Uses path: because ~/Workspace/slime
+    # is a SHA-256 Git repo (unsupported by Nix's libgit2); run `nix flake update slime`
+    # after edits.
+    slime = {
+      url = "path:/home/answer/Workspace/slime";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # Albedo coding agent + home-manager module
+    # (hosts/crystalheart/home/programs/albedo.nix). Keeps its own nixpkgs:
+    # our lock has no wasm-bindgen-cli_0_2_130 for the version in its
+    # Cargo.lock. Follows our home-manager; its binary caches are declared
+    # in hosts/crystalheart/default.nix.
+    albedo = {
+      url = "git+https://tangled.org/okami.mom/albedo";
+      inputs.home-manager.follows = "home-manager";
     };
   };
 
@@ -107,15 +145,6 @@
         linuxSystem
         darwinSystem
       ];
-
-      # nix-openclaw's overlay on its own pinned nixpkgs (as in its
-      # agent-first template), not on ours; see the input comment.
-      openclawPkgsFor =
-        system:
-        import inputs.nix-openclaw.inputs.nixpkgs {
-          inherit system;
-          overlays = [ inputs.nix-openclaw.overlays.default ];
-        };
     in
     {
       nixosConfigurations.crystalheart = nixpkgs.lib.nixosSystem {
@@ -125,14 +154,6 @@
           ./hosts/crystalheart
           home-manager.nixosModules.home-manager
           {
-            # The pkgs.openclaw* attributes the nix-openclaw Home Manager module
-            # reads from the system pkgs (useGlobalPkgs).
-            nixpkgs.overlays = [
-              (_: _: {
-                inherit (openclawPkgsFor linuxSystem) openclaw openclawPackages openclawRuntimePlugins;
-              })
-            ];
-
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
             home-manager.extraSpecialArgs = { inherit inputs; };
@@ -167,8 +188,19 @@
       # `nix run .#statechart -- SPEC.tla`; also installed by hosts/crystalheart/home/packages/development.nix.
       # OpenBattlenet (`openbattlenet`); also installed by hosts/crystalheart/home/packages/gaming.nix.
       packages.${linuxSystem} = {
+        bloom = inputs.bloom.packages.${linuxSystem}.bloom-with-speech;
+        discord-phoenix =
+          self.nixosConfigurations.crystalheart.pkgs.callPackage ./pkgs/discord-phoenix/package.nix
+            { };
         statechart = nixpkgs.legacyPackages.${linuxSystem}.callPackage ./pkgs/statechart/package.nix { };
         openbnet = nixpkgs.legacyPackages.${linuxSystem}.callPackage ./pkgs/openbnet/package.nix { };
+        openwatch = self.nixosConfigurations.crystalheart.pkgs.callPackage ./pkgs/openwatch/package.nix {
+          inherit (self.packages.${linuxSystem}) bloom;
+          proton = self.packages.${linuxSystem}.proton-cachyos-pointer;
+        };
+        proton-cachyos-pointer =
+          nixpkgs.legacyPackages.${linuxSystem}.callPackage ./pkgs/proton-cachyos-pointer/package.nix
+            { };
       };
 
       # `nix fmt` formats the whole tree with the pinned nixfmt.

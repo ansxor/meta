@@ -1,4 +1,5 @@
 {
+  inputs,
   lib,
   pkgs,
   ...
@@ -68,9 +69,22 @@ in
   services.libinput.enable = true;
 
   services.displayManager.gdm.enable = true;
-  services.displayManager.defaultSession = "gnome";
+  services.displayManager.defaultSession = "bloom";
   services.desktopManager.gnome.enable = true;
   services.desktopManager.plasma6.enable = false;
+  services.desktopManager.bloom = {
+    enable = true;
+    skydive.enable = true;
+    package = inputs.bloom.packages.${pkgs.stdenv.hostPlatform.system}.bloom-with-speech;
+    configFile = (pkgs.formats.toml { }).generate "bloom.toml" {
+      display = {
+        hdr = true;
+        vrr = true;
+        tearing = "fullscreen";
+      };
+      shortcuts.save-report = [ "<Super><Control>F12" ];
+    };
+  };
 
   # KDE Connect protocol through the GSConnect GNOME Shell extension.
   programs.kdeconnect = {

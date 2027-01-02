@@ -111,7 +111,7 @@ index 1d6382139..4efcc862e 100644
                problem = `couldn't verify model access for ${id}: ${error.message}`;
              if (preset && id === preset.id)
 diff --git a/web/src/lib/NewSession.svelte b/web/src/lib/NewSession.svelte
-index 12d793925..06dceae4c 100644
+index a1dd8deca..69a857fa4 100644
 --- a/web/src/lib/NewSession.svelte
 +++ b/web/src/lib/NewSession.svelte
 @@ -1,5 +1,6 @@
@@ -678,8 +678,8 @@ index 12d793925..06dceae4c 100644
      fade();
    });
  
-@@ -865,18 +684,20 @@
-   fullscreen
+@@ -866,18 +685,20 @@
+   focus=".ask :is(input, textarea)"
    {onclose}
    oncancel={back}
 -  onclick={(event) => event.target === dialog && onclose()}
@@ -704,7 +704,7 @@ index 12d793925..06dceae4c 100644
                <Select
                  size="sm"
                  aria-label="session machine"
-@@ -907,68 +728,138 @@
+@@ -908,68 +729,138 @@
                type="button"
                class="pick"
                disabled={choiceLocked}
@@ -888,7 +888,7 @@ index 12d793925..06dceae4c 100644
          <span class="field">
            <span class="ghost" aria-hidden="true">{query}<i>{ghost}</i></span>
            <input
-@@ -1139,125 +1030,29 @@
+@@ -1140,125 +1031,29 @@
            </p>
          {/each}
        </div>
@@ -1027,7 +1027,7 @@ index 12d793925..06dceae4c 100644
      {#if problem}<p class="problem" role="alert">
          {problem}{#if startDetail}<br />{startDetail}{/if}
        </p>{/if}
-@@ -1265,8 +1060,22 @@
+@@ -1266,8 +1061,22 @@
          {personaProblem}
        </p>{/if}
  
@@ -1051,7 +1051,7 @@ index 12d793925..06dceae4c 100644
          <b aria-hidden="true">ヽ(・∀・)ノ</b>
          <span>starting in {nameOf(folder ?? '')}…</span>
        </div>
-@@ -1296,15 +1105,19 @@
+@@ -1297,15 +1106,19 @@
      height: min(calc(424px - var(--head)), calc(100dvh - 104px - var(--head)));
      font-size: calc(var(--type-lg) * var(--ui-scale));
    }
@@ -1076,7 +1076,7 @@ index 12d793925..06dceae4c 100644
    }
    .face {
      flex: none;
-@@ -1316,26 +1129,40 @@
+@@ -1317,26 +1130,40 @@
      white-space: nowrap;
    }
  
@@ -1131,7 +1131,7 @@ index 12d793925..06dceae4c 100644
    .machine {
      max-width: 100%;
      padding: var(--space-1);
-@@ -1355,83 +1182,45 @@
+@@ -1356,83 +1183,45 @@
    .now {
      color: var(--accent);
    }
@@ -1239,7 +1239,7 @@ index 12d793925..06dceae4c 100644
    }
  
    /* The question as a heading, and the field under it holding what you type. */
-@@ -1442,29 +1231,19 @@
+@@ -1443,29 +1232,19 @@
      margin-bottom: 8px;
    }
    .ask.grow {
@@ -1272,7 +1272,7 @@ index 12d793925..06dceae4c 100644
    /* The artifact's input at the large height: what you type here is the question's answer. */
    .field {
      position: relative;
-@@ -1668,22 +1447,7 @@
+@@ -1669,22 +1448,7 @@
      height: var(--h-md);
      border-radius: var(--r-md);
    }
@@ -1296,7 +1296,7 @@ index 12d793925..06dceae4c 100644
      display: flex;
      align-items: center;
      gap: var(--space-5);
-@@ -1697,16 +1461,11 @@
+@@ -1698,16 +1462,11 @@
      border-radius: var(--r-md);
      cursor: pointer;
    }
@@ -1314,7 +1314,7 @@ index 12d793925..06dceae4c 100644
    .pickrow {
      flex: 1;
      height: 100%;
-@@ -1774,13 +1533,6 @@
+@@ -1775,13 +1534,6 @@
    .row.hi {
      background: var(--hover);
    }
@@ -1328,7 +1328,7 @@ index 12d793925..06dceae4c 100644
    .name {
      min-width: 0;
      overflow: hidden;
-@@ -1821,32 +1573,10 @@
+@@ -1822,32 +1574,10 @@
      font-size: calc(var(--type-md) * var(--ui-scale));
    }
    .sheet > .problem {
@@ -1365,7 +1365,7 @@ index 12d793925..06dceae4c 100644
    }
  
    .done {
-@@ -1868,6 +1598,24 @@
+@@ -1869,6 +1599,24 @@
  
    /* The phone's dialog is the whole screen. */
    @media (max-width: 760px) {

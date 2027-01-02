@@ -1,0 +1,2941 @@
+diff --git a/robot-docs/web.md b/robot-docs/web.md
+index 177416e25..64fedaaba 100644
+--- a/robot-docs/web.md
++++ b/robot-docs/web.md
+@@ -1369,6 +1369,64 @@ that lie outside the session list when a chat opens. If the client learns about
+ the session while that lookup is pending, the open uses the record the client
+ already holds.
+ 
++### Sidebar and session cards
++
++The sidebar and session card switches in
++[layout settings](../web/src/lib/settings/BrowserSettings.svelte) are
++[browser preferences](../web/src/lib/ui/prefs.svelte.ts). This build enables the
++session card and sidebar features by default except grouping by project and
++close on archive. They do not change the daemon's session order.
++
++[Rail](../web/src/lib/Rail.svelte) applies
++[grouping](../web/src/lib/workspace/rail.ts) to the sessions that match the
++current filter. Needs-you rows keep their own place. With board sessions first
++enabled, open pins lead the board section in pin order. Other pins stay in
++Pinned. Both groups keep pins out of Working and use the same saved pin order.
++Drag and Alt + ↑ or ↓ move pins within their section. Arrow keys skip filtered
++rows, and a drop is ignored if either pin has left the section. The optional
++working section takes other busy sessions out of the list. Other board chats
++keep window order. The optional board heading shows the active tab name and the
++number of sessions in this section after filtering. “Close button on board
++sessions” in Layout adds a button to the right of Archive. It closes only the
++window on this board, with the same undo as the window header. The remaining
++rows group by date or project. Project groups use section spacing and leave
++session rows flush. Working starts expanded. Working and archived can stay at
++the bottom while the list scrolls, with working first when both are pinned.
++
++[SessionNode](../web/src/lib/nodes/SessionNode.svelte) supplies an optional
++expanded title to [WindowFrame](../web/src/lib/nodes/WindowFrame.svelte).
++Clicking a canvas chat folds its title into the usual bar. Dragging by the
++expanded header moves the card without selecting it or clearing unread. Clicking
++the canvas background expands the title again. The outer canvas clears
++selection; a nested canvas stays selected so the next chat opens inside it.
++Hover a truncated title for its full name. The transition follows the browser’s
++reduced motion setting. As the camera pulls back, titles, working faces and
++header buttons grow. Only the large, unselected header limits the action row to
++jobs, menu, focus and close. Selecting or maximizing the chat restores the usual
++toolbar, with overflow in the window menu. The muted project name precedes the
++unread dot. Titles shrink to fit around the working face. At 45% zoom or more
++they stay on one line, at least 60% of full size and no smaller than 20 canvas
++pixels. An ellipsis before the face marks any remaining overflow. Below 45%
++zoom, single-line titles stop growing at 60 canvas pixels, regardless of the
++space left in the card. Only titles that do not fit on one line at 46 canvas
++pixels get a second line. The transcript and composer stay visible. The
++[session colour](../web/src/lib/workspace/colour.ts) comes from its ID and the
++[active palette](../web/src/lib/ui/foundation/theme.ts). It tints only the
++canvas header, not the sidebar.
++
++[Settings → Project icons](../web/src/lib/settings/ProjectIconsSettings.svelte)
++lists each machine and workspace once. Click an icon here or in a session header
++to choose a glyph or image. The sidebar and headers use the same choice in this
++browser. Hiding icons preserves those choices. Where Web Locks are available,
++windows take turns updating the browser's icon map. Without Web Locks, avoid
++simultaneous edits in different windows.
++
++Closing a window does not archive it. Archive from the sidebar or the session
++menu instead. With **Layout → Sidebar → Close on archive** enabled, a successful
++sidebar archive also closes the chat on the board where you clicked. This works
++with any sidebar grouping. Other boards, the session menu and unarchive are
++unaffected. Undo restores the window without unarchiving the session.
++
+ ## Session filters
+ 
+ A session query in the sidebar, app palette, or phone picker can include filter
+@@ -1746,7 +1804,13 @@ undrawn rows, including padding above and below drawn rows and a margin above
+ any row following a gap. It computes that space from the rows in the DOM before
+ measuring them or reading the reader's position. The markup must not compute it,
+ because Svelte can add and drop rows a flush before updating kept rows, causing
+-scroll measurements to jump to the end.
++scroll measurements to jump to the end. Keep fractional row heights in the
++spacers. When a pinned transcript fills its card, the title folds over the older
++lines without resizing the viewport or waking the scrollbar. On the first scroll
++up, anchor at the visible edge of the header. Short chats and readers browsing
++history keep the full header in layout. Round the moving edge to device pixels
++and keep the frame on its own layer so fractional canvas zoom does not shift the
++painted text.
+ [`virtual-list.test.mjs`](../web/scripts/tests/chat/virtual-list.test.mjs)
+ checks the `placeVirtualRows` placement invariant directly.
+ 
+diff --git a/test/manual/ux/README.md b/test/manual/ux/README.md
+index 6481c9570..f93921fe8 100644
+--- a/test/manual/ux/README.md
++++ b/test/manual/ux/README.md
+@@ -185,9 +185,12 @@ helper before using it to understand which state it changes.
+   behavior and changes preferences and boards. Use a disposable run.
+ - [`transcript_paging_check.py`](transcript_paging_check.py) checks that the
+   reader's rows hold while older pages load and across chat switches.
+-  `check_history_arriving` scrolls up the seed's brisk chat while replies keep
+-  arriving, and fails when the chat reads its place from rows Svelte has not
+-  finished updating. It sends messages into that chat, so use a disposable run.
++  `check_header_fold` checks that pinned messages stay still when selecting a
++  canvas chat and compares the painted transcript at 75% zoom. It changes
++  preferences, so use a disposable run. `check_history_arriving` scrolls up the
++  seed's brisk chat while replies keep arriving, and fails when the chat reads
++  its place from rows Svelte has not finished updating. It sends messages into
++  that chat, so use a disposable run.
+ 
+ ### Performance checks (`perf.py`)
+ 
+diff --git a/test/manual/ux/session_navigation_check.py b/test/manual/ux/session_navigation_check.py
+index 939f310cc..1c15a64e1 100644
+--- a/test/manual/ux/session_navigation_check.py
++++ b/test/manual/ux/session_navigation_check.py
+@@ -1,4 +1,4 @@
+-"""Check phone navigation, composer taps and the full-screen chat palette.
++"""Check canvas placement, phone navigation, composer taps and full-screen chat.
+ 
+ Run with a disposable UI review from README.md::
+ 
+@@ -62,7 +62,7 @@ async def _check_context(ui: kit.Review) -> None:
+     saved = await ui.js(configuration)
+     assert saved["context_window"] == 128_000
+     assert saved["selection"]["extensions"].get(choice) is True
+-    await _tap(ui, f"{picker} .reset-x")
++    await _tap(ui, f'{picker} [aria-label="Reset to model default window"]')
+     await _wait(ui, visible, f"{window}:enabled")
+     assert (await ui.js(configuration))["context_window"] is None
+ 
+@@ -102,8 +102,21 @@ async def _check_overflow(ui: kit.Review) -> None:
+     assert draft == "keep this draft", "opening Chat tools submitted the draft"
+ 
+ 
++async def _check_canvas_target(ui: kit.Review) -> None:
++    await ui.fresh()
++    await ui.open_chat(FIRST[0])
++    await ui.palette("new canvas beside this window")
++    await _wait(ui, "() => !!document.querySelector('.canvas-tile.nested')")
++    x, y, width, height = (await ui.js(kit.CANVAS_TILES))[0]
++    await ui.click(x + width / 2, y + height / 2)
++    await ui.open_chat(SECOND[0])
++    places = sorted(window["place"] for window in await ui.windows())
++    assert places == ["canvas", "tile"], places
++
++
+ async def check(ui: kit.Review) -> None:
+     await ui.size(1440, 900)
++    await _check_canvas_target(ui)
+     await ui.fresh()
+     await _wait(
+         ui,
+diff --git a/test/manual/ux/transcript_paging_check.py b/test/manual/ux/transcript_paging_check.py
+index f24c6ffa1..5985f837e 100644
+--- a/test/manual/ux/transcript_paging_check.py
++++ b/test/manual/ux/transcript_paging_check.py
+@@ -1,6 +1,7 @@
+ """Verify visible transcript rows hold while older pages load and replies arrive."""
+ 
+ import asyncio
++from pathlib import Path
+ 
+ from kit import Review
+ from seed import Daemon
+@@ -64,6 +65,100 @@ PAGE_BACK = r"""
+ """
+ 
+ 
++async def check_header_fold(ui: Review) -> None:
++    """Pinned messages stay put as one title folds and the other expands."""
++    await ui.size(1500, 920)
++    await ui.fresh("canvas")
++    await ui.js(
++        """() => {
++          const prefs = JSON.stringify({dynamicHeaders: true});
++          document.cookie = 'albedo_prefs=' + encodeURIComponent(prefs) + '; path=/';
++        }"""
++    )
++    await ui.reload()
++    await ui.open_chat("tools and file edits")
++    await ui.open_chat("markdown, code and tables")
++    await ui.frames(20)
++    positions = await ui.js(
++        """async () => {
++          const chats = [...document.querySelectorAll('[data-type=session]')];
++          const sample = () => chats.map(chat => {
++            const last = chat.querySelector('.thread .rows > .row:last-child');
++            return last.getBoundingClientRect().bottom;
++          });
++          const positions = [sample()];
++          chats[0].querySelector('.editor').focus();
++          await new Promise(requestAnimationFrame);
++          const folds = chats.flatMap(chat => chat.querySelector('header')
++            .getAnimations());
++          if (!folds.length) throw new Error('no header transition');
++          for (const fold of folds) fold.pause();
++          for (const fraction of [0.1, 0.25, 0.5, 1]) {
++            for (const fold of folds)
++              fold.currentTime = fold.effect.getTiming().duration * fraction;
++            await new Promise(requestAnimationFrame);
++            await new Promise(requestAnimationFrame);
++            positions.push(sample());
++          }
++          for (const fold of folds) fold.finish();
++          return positions;
++        }"""
++    )
++    for card in zip(*positions, strict=True):
++        assert max(card) - min(card) < 0.1, positions
++
++    # At 75% text can move even when the reported bounds stay fixed.
++    for _ in range(5):
++        await ui.js(
++            """() => document.querySelector('[aria-label="Zoom out"]').click()"""
++        )
++        await ui.frames(2)
++    await ui.frames(20)
++    x, y, width, height = (await ui.windows())[0]["box"]
++    crop = [x + 14, y + 160, width - 38, height - 301]
++    await ui.js(
++        """() => {
++          for (const view of document.querySelectorAll('.scroller')) {
++            view.addEventListener('scroll', () => view.dataset.scrolled = 'yes',
++                                  {once: true});
++          }
++        }"""
++    )
++    shots = []
++    for index in (1, 0):
++        point = await ui.js(
++            """index => {
++              const editor = document.querySelectorAll('.editor')[index];
++              const r = editor.getBoundingClientRect();
++              return [r.left + r.width / 2, r.top + r.height / 2];
++            }""",
++            index,
++        )
++        await ui.click(*point)
++        await ui.frames(20)
++        path = Path(await ui.clip(crop, f"focus {index}"))
++        shots.append(await asyncio.to_thread(path.read_bytes))
++    assert not await ui.js("() => !!document.querySelector('.scroller[data-scrolled]')")
++    assert shots[0] == shots[1], "pinned transcript shifted at 75% canvas zoom"
++
++    # Dragging a title moves the card without taking selection or the draft.
++    first, other = await ui.windows()
++    assert first["selected"] and not other["selected"]
++    title = """() => {
++      const r = document.querySelector('header.prominent h2').getBoundingClientRect();
++      return [r.x + 12, r.y + r.height / 2];
++    }"""
++    x, y = await ui.js(title)
++    await ui.drag((x, y), (x, y + 50))
++    moved = await ui.window(other["w"])
++    assert moved["box"][1] > other["box"][1] + 30 and not moved["selected"]
++    assert await ui.js(
++        "() => document.activeElement.matches('.window-slot.selected .editor')"
++    )
++    await ui.click(*await ui.js(title))
++    assert (await ui.window(other["w"]))["selected"]
++
++
+ async def check(ui: Review) -> None:
+     """Run on the seeded huge chat at desktop size to expose height corrections."""
+     await ui.size(1280, 800)
+diff --git a/web/scripts/tests/sessions/project-icons.test.mjs b/web/scripts/tests/sessions/project-icons.test.mjs
+new file mode 100644
+index 000000000..9069c8531
+--- /dev/null
++++ b/web/scripts/tests/sessions/project-icons.test.mjs
+@@ -0,0 +1,139 @@
++// The daemon cannot see the project identities or icon overrides kept by the browser.
++import assert from 'node:assert/strict';
++import { readFile } from 'node:fs/promises';
++import { stripTypeScriptTypes } from 'node:module';
++import test from 'node:test';
++import { sessionKey } from '../../../src/lib/api/transport.ts';
++import {
++  monogram,
++  projectIcons,
++} from '../../../src/lib/workspace/project-icons.ts';
++
++const file = new URL('../../../src/lib/workspace/project.ts', import.meta.url);
++const source = stripTypeScriptTypes(await readFile(file, 'utf8')).replace(
++  /from (['"])(.*?)\1/g,
++  (_, _quote, path) => `from '${new URL(`${path}.ts`, file)}'`,
++);
++const { projectKey, projectLabel } = await import(
++  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
++);
++
++test('sessions share a project by full workspace on one machine, not by label', () => {
++  const session = { id: 'first', workspace: '/src/client' };
++  const key = projectKey(session);
++  const other = { ...session, workspace: '/test/client' };
++  assert.equal(projectLabel(session), projectLabel(other));
++  assert.equal(key, projectKey({ ...session, id: 'second' }));
++  assert.notEqual(key, projectKey(other));
++  assert.notEqual(
++    key,
++    projectKey({ ...session, workspace: 'box:/src/client' }),
++  );
++  assert.notEqual(
++    key,
++    projectKey({ ...session, id: sessionKey('a'.repeat(64), 'first') }),
++  );
++  assert.equal(monogram('/src/👩🏽‍💻-tools/'), '👩🏽‍💻');
++});
++
++function browser(t) {
++  const data = new Map();
++  const storage = {
++    getItem: (k) => data.get(k),
++    setItem: (k, v) => data.set(k, v),
++  };
++  for (const [name, value] of Object.entries({
++    localStorage: storage,
++    window: new EventTarget(),
++  })) {
++    const before = Object.getOwnPropertyDescriptor(globalThis, name);
++    Object.defineProperty(globalThis, name, { value, configurable: true });
++    t.after(() => {
++      if (before) Object.defineProperty(globalThis, name, before);
++      else delete globalThis[name];
++    });
++  }
++  return data;
++}
++
++test('a second window can change one icon without losing any other choice', async (t) => {
++  browser(t);
++  const first = projectIcons('choices');
++  const second = projectIcons('choices');
++  let shown;
++  const stop = first.subscribe((icons) => (shown = icons));
++  assert.equal(await first.save('one', '🧑‍🚀'), '');
++  assert.equal(await second.save('two', '2'), '');
++  window.dispatchEvent(new Event('storage'));
++  assert.deepEqual(
++    [...shown],
++    [
++      ['one', '🧑‍🚀'],
++      ['two', '2'],
++    ],
++  );
++  assert.equal(await first.save('two', ''), '');
++  assert.deepEqual([...shown], [['one', '🧑‍🚀']]);
++  stop();
++});
++
++test('invalid, oversized or unsavable replacements preserve existing overrides', async (t) => {
++  const data = browser(t);
++  const icons = projectIcons('choices');
++  const png =
++    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
++  data.set(
++    'choices',
++    JSON.stringify([
++      ['one', png],
++      ['two', 'https://example.org/'],
++    ]),
++  );
++  let shown;
++  const stop = icons.subscribe((icons) => (shown = icons));
++  assert.deepEqual([...shown], [['one', png]]);
++  const before = data.get('choices');
++  for (const icon of [
++    'AB',
++    'data:image/svg+xml,<svg/>',
++    png.repeat(200),
++    '\u200d',
++  ])
++    assert.ok(await icons.save('one', icon));
++  assert.ok(await icons.save('x'.repeat(600_000), 'A'));
++  localStorage.setItem = () => {
++    throw new Error('storage full');
++  };
++  assert.ok(await icons.save('one', 'B'));
++  assert.equal(data.get('choices'), before);
++  assert.deepEqual([...shown], [['one', png]]);
++  stop();
++});
++
++test('overlapping project edits read the latest choices inside the lock', async (t) => {
++  const data = browser(t);
++  let tail = Promise.resolve();
++  const locks = {
++    request(key, options, write) {
++      assert.equal(key, 'choices');
++      tail = tail.then(write);
++      return tail;
++    },
++  };
++  t.mock.getter(globalThis, 'navigator', () => ({ locks }));
++  const first = projectIcons('choices');
++  const second = projectIcons('choices');
++  const set = localStorage.setItem;
++  let peer;
++  localStorage.setItem = (key, value) => {
++    localStorage.setItem = set;
++    peer = second.save('two', 'B');
++    set(key, value);
++  };
++  assert.equal(await first.save('one', 'A'), '');
++  assert.equal(await peer, '');
++  assert.deepEqual(JSON.parse(data.get('choices')), [
++    ['one', 'A'],
++    ['two', 'B'],
++  ]);
++});
+diff --git a/web/scripts/tests/sessions/rail.test.mjs b/web/scripts/tests/sessions/rail.test.mjs
+new file mode 100644
+index 000000000..8d2240319
+--- /dev/null
++++ b/web/scripts/tests/sessions/rail.test.mjs
+@@ -0,0 +1,126 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { pinMove, railGroups } from '../../../src/lib/workspace/rail.ts';
++
++const midnight = Date.parse('2026-11-24T00:00:00Z');
++const options = {
++  midnight,
++  waiting: new Set(['waiting']),
++  pinOrder: (a, b) => a.preferences.pin_order - b.preferences.pin_order,
++};
++
++function session(id, { day = 0, pin, workspace, busy = false } = {}) {
++  return {
++    id,
++    activity_at: new Date(midnight - day * 86_400_000).toISOString(),
++    preferences: { pinned: pin !== undefined, pin_order: pin },
++    workspace,
++    busy,
++  };
++}
++
++test('the default rail keeps pin order and date boundaries, excluding needs-you cards', () => {
++  const first = session('first', { pin: 0 });
++  const second = session('second', { pin: 1 });
++  const today = session('today', { busy: true });
++  const week = session('week', { day: 6 });
++  const older = session('older', { day: 7 });
++  const rows = [second, today, week, session('waiting'), older, first];
++  const groups = railGroups(rows, options);
++  assert.deepEqual(groups.sections, [
++    { label: 'pinned', rows: [first, second] },
++    { label: 'today', rows: [today] },
++    { label: 'this week', rows: [week] },
++    { label: 'earlier', rows: [older] },
++  ]);
++  assert.deepEqual(groups.board, []);
++  assert.deepEqual(groups.working, []);
++  assert.equal(groups.projects.size, 0);
++});
++
++test('the board leads with open pins, then window order, excluding filtered, waiting and working rows', () => {
++  const a = session('a');
++  const b = session('b');
++  const pin = session('pin', { pin: 1, busy: true });
++  const working = session('working', { busy: true });
++  const one = session('one', { workspace: '/a/client' });
++  const two = session('two', { workspace: '/b/client' });
++  const three = session('three', { workspace: '/a/client' });
++  const groups = railGroups(
++    [b, pin, working, one, session('waiting', { pin: 0 }), two, three, a],
++    {
++      ...options,
++      board: new Set(['waiting', 'filtered', 'a', 'pin', 'b', 'working']),
++      working: (row) => row.busy,
++      project: (row) => row.workspace,
++    },
++  );
++  assert.deepEqual(groups.board, [pin, a, b]);
++  assert.deepEqual(groups.sections, []);
++  assert.deepEqual(groups.working, [working]);
++  assert.equal(groups.projectCount, 3);
++  assert.deepEqual(
++    [...groups.projects],
++    [
++      ['/a/client', [one, three]],
++      ['/b/client', [two]],
++    ],
++  );
++});
++
++test('changing boards splits the same pin order without duplicating or unpinning chats', () => {
++  const a = session('a', { pin: 0 });
++  const b = session('b', { pin: 1, busy: true });
++  const c = session('c', { pin: 2 });
++  const d = session('d', { pin: 3 });
++  const chat = session('chat');
++  const groups = (...open) =>
++    railGroups([d, chat, c, b, a], {
++      ...options,
++      board: new Set(open),
++      working: (row) => row.busy,
++    });
++  const first = groups('d', 'chat', 'b');
++  assert.deepEqual(first.board, [b, d, chat]);
++  assert.deepEqual(first.sections, [{ label: 'pinned', rows: [a, c] }]);
++  assert.deepEqual(first.working, []);
++  const second = groups('chat', 'a');
++  assert.deepEqual(second.board, [a, chat]);
++  assert.deepEqual(second.sections, [{ label: 'pinned', rows: [b, c, d] }]);
++  assert.deepEqual(groups('chat').sections, [
++    { label: 'pinned', rows: [a, b, c, d] },
++  ]);
++});
++
++test('keyboard moves use visible neighbours but insert at their full-order position', () => {
++  const order = ['a', 'hidden', 'b', 'other-board'];
++  const shown = (id) => id === 'a' || id === 'b';
++  assert.equal(
++    pinMove(order, 'b', (id) => id === 'b', 'ArrowUp'),
++    undefined,
++  );
++  assert.deepEqual(pinMove(order, 'b', shown, 'ArrowUp'), { before: 'a' });
++  assert.deepEqual(pinMove(order, 'a', shown, 'ArrowDown'), {
++    before: 'other-board',
++  });
++  assert.deepEqual(pinMove(order, 'a', shown, { id: 'b', after: true }), {
++    before: 'other-board',
++  });
++});
++
++test('a drop cannot reorder a pin that left its section during the drag', () => {
++  const after = { id: 'a', after: true };
++  const order = ['a', 'b', 'c'];
++  assert.equal(
++    pinMove(order, 'c', (id) => id !== 'a', after),
++    undefined,
++  );
++  assert.equal(
++    pinMove(order, 'c', (id) => id !== 'c', after),
++    undefined,
++  );
++  assert.equal(
++    pinMove(['b', 'c'], 'c', () => true, after),
++    undefined,
++  );
++});
+diff --git a/web/scripts/tests/ui/a11y.test.mjs b/web/scripts/tests/ui/a11y.test.mjs
+index 6cd87f614..c5932300b 100644
+--- a/web/scripts/tests/ui/a11y.test.mjs
++++ b/web/scripts/tests/ui/a11y.test.mjs
+@@ -24,6 +24,20 @@ const stubs = new Map([
+      export const liveFrames = () => ['(・ω・)', '(・ω・)ﾉ'];`,
+   ],
+   ['ui/prefs.svelte.ts', 'export const prefs = { animateFaces: true };'],
++  ['ui/layout.svelte.ts', 'export const layout = { phone: false };'],
++  ['board/board.svelte.ts', 'export const WINDOW_ZOOM = { min: .5, max: 2 };'],
++  [
++    'board/boards.svelte.ts',
++    `export const windowBoard = () => () => ({
++      windowZoom: () => 1,
++      canvasZoomOf: () => 0.75,
++      expandable: () => true,
++    });`,
++  ],
++  [
++    'board/popouts.svelte.ts',
++    'export const popup = null; export function popOut() {}',
++  ],
+   ['ui/markdown.ts', 'export const highlightCode = async () => [];'],
+   [
+     'transcript/tracelink.svelte.ts',
+@@ -83,6 +97,7 @@ async function component(path) {
+ 
+ const QuestionDock = await component('chat/QuestionDock.svelte');
+ const LiveFace = await component('LiveFace.svelte');
++const WindowFrame = await component('nodes/WindowFrame.svelte');
+ const SearchCard = await component('SearchCard.svelte');
+ const StepList = await component('chat/StepList.svelte');
+ const ToolStep = await component('chat/ToolStep.svelte');
+@@ -207,6 +222,61 @@ test('the activity line is a disclosure named by its step, and says how many age
+   );
+ });
+ 
++test('a banner folds on selection without losing the window identity or its controls', () => {
++  const snippet = (html) => createRawSnippet(() => ({ render: () => html }));
++  const frame = (selected, banner) =>
++    render(WindowFrame, {
++      props: {
++        id: 'chat',
++        title: 'watch builds',
++        place: 'sandbox',
++        unread: !selected,
++        selected,
++        banner,
++        leading: snippet('<button aria-label="project icon"></button>'),
++        meta: snippet('<button aria-label="model"></button>'),
++        tools: createRawSnippet((prominent) => ({
++          render: () =>
++            `<span><button aria-label="background jobs"></button>${prominent() ? '' : '<button aria-label="terminal"></button>'}</span>`,
++        })),
++        children: snippet('<textarea aria-label="message"></textarea>'),
++      },
++    }).body;
++  const banner = {
++    status: snippet('<span role="img" aria-label="working"></span>'),
++  };
++  const resting = frame(false, banner);
++  const far = frame(false, { ...banner, distant: true });
++  const selected = frame(true, { ...banner, distant: true });
++  const ordinary = frame(false);
++  assert.match(resting, /<header[^>]*--canvas-zoom:\s*0\.75/);
++  assert.doesNotMatch(selected, /--canvas-zoom/);
++  assert.doesNotMatch(ordinary, /--canvas-zoom/);
++  assert.match(far, /<header[^>]*\bdistant\b/);
++  assert.doesNotMatch(selected, /<header[^>]*\bdistant\b/);
++  for (const html of [resting, far, selected, ordinary]) {
++    assert.equal(html.match(/<h2\b/g)?.length, 1);
++    assert.match(html, /<h2[^>]*>watch builds/);
++    assert.match(html, /aria-label="project icon"/);
++    assert.match(html, /aria-label="background jobs"/);
++    assert.match(html, /aria-label="Close window"/);
++    assert.match(html, /<textarea/);
++  }
++  assert.match(
++    resting,
++    />sandbox<\/span>[\s\S]*aria-label="unread"[\s\S]*<h2[\s\S]*aria-label="working"/,
++  );
++  for (const html of [resting, far]) {
++    assert.doesNotMatch(html, /aria-label="(?:terminal|model)"/);
++  }
++  for (const html of [selected, ordinary]) {
++    assert.match(html, /aria-label="terminal"/);
++    assert.match(html, /aria-label="model"/);
++    assert.match(html, /in sandbox<\/span>/);
++    assert.doesNotMatch(html, /aria-label="working"/);
++  }
++});
++
+ test('every tool step says its status in words: done, failed or running', () => {
+   const step = (done, status) =>
+     render(ToolStep, {
+diff --git a/web/scripts/tests/ui/session-colour.test.mjs b/web/scripts/tests/ui/session-colour.test.mjs
+new file mode 100644
+index 000000000..5cbde0024
+--- /dev/null
++++ b/web/scripts/tests/ui/session-colour.test.mjs
+@@ -0,0 +1,26 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  contrast,
++  SESSION_HUES,
++  themeVariables,
++} from '../../../src/lib/ui/foundation/theme.ts';
++
++for (const [mode, background, foreground, accent] of [
++  ['light', '#f6eff8', '#584a5c', '#6928bd'],
++  ['dark', '#282433', '#f6eff8', '#bb99ef'],
++]) {
++  test(`canvas session hues remain distinct against the surface in ${mode} mode`, () => {
++    const palette = themeVariables(
++      { background, foreground, accent, contrast: 50 },
++      mode,
++    );
++    const colours = new Set();
++    for (let i = 0; i < SESSION_HUES; i++) {
++      const ink = palette[`--session-hue-${i}`];
++      colours.add(ink);
++      assert.ok(contrast(ink, palette['--surface']) >= 4.5);
++    }
++    assert.equal(colours.size, SESSION_HUES);
++  });
++}
+diff --git a/web/src/lib/Canvas.svelte b/web/src/lib/Canvas.svelte
+index 2d9b28877..2f14813d7 100644
+--- a/web/src/lib/Canvas.svelte
++++ b/web/src/lib/Canvas.svelte
+@@ -714,6 +714,9 @@
+       elementsSelectable={false}
+       elevateEdgesOnSelect={connectors.elevateEdgesOnSelect}
+       proOptions={{ hideAttribution: true }}
++      onpaneclick={() => {
++        if (!nested) board.deselect();
++      }}
+       onmove={(_, viewport) => board.moved(canvas.id, viewport)}
+       onnodedragstop={({ event, targetNode }) =>
+         targetNode && dropped(event, targetNode.id)}
+diff --git a/web/src/lib/Rail.svelte b/web/src/lib/Rail.svelte
+index 147b7956a..ba0ae8cb1 100644
+--- a/web/src/lib/Rail.svelte
++++ b/web/src/lib/Rail.svelte
+@@ -1,6 +1,6 @@
+ <script lang="ts">
+   import type { Session } from './api';
+-  import { flash } from './board/board.svelte';
++  import { boardOf, flash } from './board/board.svelte';
+   import Button from './ui/parts/Button.svelte';
+   import InputGroup from './ui/parts/InputGroup.svelte';
+   import Icon from './ui/foundation/Icon.svelte';
+@@ -8,6 +8,11 @@
+   import { sessionTarget } from './api/transport';
+   import { ago, homePath, movedPath, sessionPlace } from './ui/format';
+   import { layout } from './ui/layout.svelte';
++  import { prefs } from './ui/prefs.svelte';
++  import { SvelteSet } from 'svelte/reactivity';
++  import { pinMove, railGroups } from './workspace/rail';
++  import { projectKey, projectLabel } from './workspace/project';
++  import ProjectIcon from './workspace/ProjectIcon.svelte';
+   import { busy } from './transcript/live.svelte';
+   import Ask from './Ask.svelte';
+   import { notifications } from './sessions/notifications.svelte';
+@@ -84,43 +89,74 @@
+       : [],
+   );
+   const waiting = $derived(new Set(needs.map(({ session }) => session.id)));
+-  // Grouped as the terminal groups them: pinned, then by when they last moved.
+-  const DAY = 86_400_000;
+-  const sections = $derived.by(() => {
+-    const midnight = new Date().setHours(0, 0, 0, 0);
+-    const when = (session: Session) =>
+-      Date.parse(session.activity_at ?? '') || 0;
+-    const named: [string, (session: Session) => boolean][] = [
+-      ['pinned', (session) => session.preferences.pinned],
+-      ['today', (session) => when(session) >= midnight],
+-      ['this week', (session) => when(session) >= midnight - 6 * DAY],
+-      ['earlier', () => true],
+-    ];
+-    const left = visible
+-      .filter((session) => !waiting.has(session.id))
+-      .sort(pinOrder);
+-    return named
+-      .map(([label, belongs]) => {
+-        const rows = left.filter(belongs);
+-        for (const row of rows) left.splice(left.indexOf(row), 1);
+-        return { label, rows };
+-      })
+-      .filter((section) => section.rows.length);
+-  });
+   // The session whose chat is the board's selected window reads as current.
+   const current = $derived.by(() => {
+     const board = boards.board;
+     const window = board?.selected ? board.windows[board.selected] : undefined;
+     return window?.type === 'session' ? window.data.sessionId : null;
+   });
+-  const onBoard = $derived(
+-    new Set(
++  const chats = $derived(
++    new Set(boards.active ? boards.sessionIds(boards.active) : []),
++  );
++  const onBoard = $derived.by(() => {
++    // A terminal or review can outlive its chat. Only actual chat windows
++    // take a place in the board list.
++    if (prefs.boardSessionsFirst) return chats;
++    return new Set(
+       boards.board?.list.flatMap((node) =>
+         node.type === 'note' || node.type === 'artifact'
+           ? []
+           : [node.data.sessionId],
+       ),
+-    ),
++    );
++  });
++  const groups = $derived(
++    railGroups(visible, {
++      waiting,
++      pinOrder,
++      board: prefs.boardSessionsFirst ? chats : undefined,
++      project: prefs.groupSessionsByProject ? projectKey : undefined,
++      working: prefs.separateWorking ? busy : undefined,
++    }),
++  );
++  // Searches reveal matches without changing the folds in the browsing list.
++  const browsing = new SvelteSet<string>();
++  const collapsed = $derived(
++    query || filter.hasTyped ? new SvelteSet<string>() : browsing,
++  );
++
++  function toggleFold(key: string) {
++    if (collapsed.has(key)) collapsed.delete(key);
++    else collapsed.add(key);
++  }
++
++  const drawers = $derived(
++    [
++      {
++        label: 'working',
++        rows: groups.working,
++        pinned: prefs.pinWorking,
++        expanded: !collapsed.has('working'),
++        toggle: () => toggleFold('working'),
++      },
++      {
++        label: 'archived',
++        rows: archived,
++        pinned: prefs.pinArchived,
++        expanded: showArchived || !!query || !!filter.effective.archived,
++        toggle: () => (showArchived = !showArchived),
++      },
++    ].filter(({ rows }) => rows.length),
++  );
++  const inline = $derived(drawers.filter((drawer) => !drawer.pinned));
++  const bottom = $derived(drawers.filter((drawer) => drawer.pinned));
++
++  // With only pinned matches (e.g. is:archived), the page end belongs in
++  // their scroller, not the empty main list where it would fetch every page.
++  const pageIn = $derived(
++    bottom.find(
++      ({ rows, expanded }) => expanded && rows.length === found.length,
++    )?.rows,
+   );
+ 
+   // Pinned rows move among themselves: dragged, or with Alt and the arrow keys.
+@@ -129,16 +165,32 @@
+ 
+   const reorderable = $derived(
+     new Set(
+-      sessions.pins
+-        .filter((pin) => !sessions.mesh.blocked(pin.id))
++      visible
++        .filter(
++          (pin) =>
++            pin.preferences.pinned &&
++            !waiting.has(pin.id) &&
++            !sessions.mesh.blocked(pin.id),
++        )
+         .map((pin) => pin.id),
+     ),
+   );
+ 
++  function samePinGroup(a: string, b: string) {
++    return (
++      reorderable.has(b) &&
++      (!prefs.boardSessionsFirst || chats.has(a) === chats.has(b))
++    );
++  }
++
+   function pointed(event: DragEvent, session: Session) {
+-    if (!dragging || dragging === session.id || !reorderable.has(session.id))
+-      return;
+-    if (sessionTarget(dragging).machine !== sessionTarget(session.id).machine) {
++    if (
++      !dragging ||
++      dragging === session.id ||
++      !reorderable.has(dragging) ||
++      !samePinGroup(dragging, session.id) ||
++      sessionTarget(dragging).machine !== sessionTarget(session.id).machine
++    ) {
+       over = null;
+       return;
+     }
+@@ -147,15 +199,21 @@
+     over = { id: session.id, after: event.clientY > box.top + box.height / 2 };
+   }
+ 
+-  function dropped() {
+-    if (dragging && over) {
+-      const rest = sessions
+-        .pinsFor(dragging)
+-        .map((pin) => pin.id)
+-        .filter((id) => id !== dragging);
+-      const at = rest.indexOf(over.id);
+-      sessions.movePin(dragging, over.after ? (rest[at + 1] ?? null) : over.id);
+-    }
++  function movePin(
++    id: string,
++    move: 'ArrowUp' | 'ArrowDown' | { id: string; after: boolean },
++  ) {
++    const target = pinMove(
++      sessions.pinsFor(id).map((pin) => pin.id),
++      id,
++      (other) => samePinGroup(id, other),
++      move,
++    );
++    if (target) return sessions.movePin(id, target.before);
++  }
++
++  function dropped(id: string) {
++    if (dragging && over?.id === id) void movePin(dragging, over);
+     dragging = over = null;
+   }
+ 
+@@ -167,17 +225,10 @@
+     )
+       return;
+     event.preventDefault();
+-    const ids = sessions.pinsFor(session.id).map((pin) => pin.id);
+-    const at = ids.indexOf(session.id);
+     const button = event.currentTarget as HTMLElement;
+-    if (event.key === 'ArrowUp' ? at > 0 : at < ids.length - 1) {
+-      await sessions.movePin(
+-        session.id,
+-        event.key === 'ArrowUp' ? ids[at - 1] : (ids[at + 2] ?? null),
+-      );
+-      await tick();
+-      button.focus();
+-    }
++    await movePin(session.id, event.key);
++    await tick();
++    button.focus();
+   }
+ 
+   // The end of the list asks the daemon for more when it scrolls into view.
+@@ -189,15 +240,36 @@
+     return { destroy: () => watcher.disconnect() };
+   }
+ 
+-  function submit(event: SubmitEvent) {
+-    event.preventDefault();
+-    const first =
++  function firstMatch() {
++    if (
++      prefs.boardSessionsFirst ||
++      prefs.groupSessionsByProject ||
++      prefs.separateWorking
++    ) {
++      const top =
++        needs[0]?.session ?? groups.board[0] ?? groups.sections[0]?.rows[0];
++      if (top) return top;
++      for (const [key, rows] of groups.projects)
++        if (!collapsed.has(key)) return rows[0];
++      return (
++        inline.find((d) => d.expanded)?.rows[0] ??
++        copies[0] ??
++        bottom.find((d) => d.expanded)?.rows[0]
++      );
++    }
++    return (
+       visible[0] ??
+       (query || filter.hasTyped || filter.effective.archived
+         ? archived[0]
+-        : undefined);
++        : undefined) ??
++      copies[0]
++    );
++  }
++
++  function submit(event: SubmitEvent) {
++    event.preventDefault();
++    const first = firstMatch();
+     if (first) open(first);
+-    else if (copies[0]) open(copies[0]);
+   }
+ 
+   // An open session's window is shown and selected, and pulses once, so it
+@@ -215,6 +287,18 @@
+     layout.queue(session.id, session.activity?.latest_answer?.message_id, text);
+   }
+ 
++  async function toggleArchive({ id, preferences }: Session) {
++    const archived = !preferences.archived;
++    const board = archived && prefs.closeOnArchive ? boards.board : null;
++    const key = `session:${id}`;
++    const card = board?.windows[key];
++    const error = await sessions.mark(id, { archived });
++    // A slow save must not close a replacement card or a different board's copy.
++    if (error !== undefined || !board || !card) return;
++    if (boardOf(board.id) === board && board.windows[key] === card)
++      board.remove(key);
++  }
++
+   // Full screen is the session as a plain chat over the canvas; the window
+   // opens on the board too, so it is there when the chat closes.
+   function focus(session: Session) {
+@@ -275,100 +359,144 @@
+   {/if}
+ 
+   <nav aria-label="sessions">
+-    {#if needs.length}
+-      <h3>needs you<span class="count">{needs.length}</span></h3>
+-      <div class="needs" role="group" aria-label="needs you">
+-        {#each needs as { session, need } (session.id)}
+-          <Ask
+-            {session}
+-            {need}
+-            dense
+-            current={current === session.id}
+-            onopen={() => open(session)}
+-            onanswer={(text) => answer(session, text)}
+-          />
+-        {/each}
+-      </div>
+-    {/if}
+-    {#each sections as section (section.label)}
+-      <h3>{section.label}<span class="count">{section.rows.length}</span></h3>
+-      <div class="rows" role="group" aria-label={section.label}>
+-        {#each section.rows as session (session.id)}{@render row(
+-            session,
+-          )}{/each}
+-      </div>
+-    {/each}
+-    {#if archived.length}
+-      <button
+-        class="fold"
+-        aria-expanded={showArchived || !!query || !!filter.effective.archived}
+-        onclick={() => (showArchived = !showArchived)}
+-      >
+-        <Icon name="chevron-right" size={14} />archived<span class="count">
+-          {archived.length}
+-        </span>
+-      </button>
+-      {#if showArchived || query || filter.effective.archived}
+-        <div class="rows" role="group" aria-label="archived">
+-          {#each archived as session (session.id)}{@render row(session)}{/each}
++    <div class="scroll">
++      {#if needs.length}
++        <h3>needs you<span class="count">{needs.length}</span></h3>
++        <div class="needs" role="group" aria-label="needs you">
++          {#each needs as { session, need } (session.id)}
++            <Ask
++              {session}
++              {need}
++              dense
++              current={current === session.id}
++              onopen={() => open(session)}
++              onanswer={(text) => answer(session, text)}
++            />
++          {/each}
+         </div>
+       {/if}
+-    {/if}
+-    {#if copies.length}
+-      <h3>
+-        saved copies · read only<span class="count">{copies.length}</span>
+-      </h3>
+-      <div class="rows" role="group" aria-label="saved copies">
+-        {#each copies as copy (copy.id)}
+-          <div
+-            class="row"
+-            class:open={onBoard.has(copy.id)}
+-            class:current={current === copy.id}
++      {#if groups.board.length}
++        {#if prefs.boardHeading && boards.active}
++          {@const name = boards.nameOf(boards.active)}
++          <h3>
++            <span class="label" title={name}>{name}</span>
++            <span class="count">{groups.board.length}</span>
++          </h3>
++        {/if}
++        {@render rows('on this board', groups.board, prefs.closeBoardSessions)}
++      {/if}
++      {#each groups.sections as section (section.label)}
++        <h3>{section.label}<span class="count">{section.rows.length}</span></h3>
++        {@render rows(section.label, section.rows)}
++      {/each}
++      {#if groups.projectCount}
++        <h3>projects<span class="count">{groups.projectCount}</span></h3>
++        {#each groups.projects as [key, sessionsHere] (key)}
++          {@const session = sessionsHere[0]}
++          {@const machine = sessions.mesh.label(
++            sessionTarget(session.id).machine,
++          )}
++          {@const label =
++            (machine ? `${machine} · ` : '') + projectLabel(session)}
++          {@const expanded = !collapsed.has(key)}
++          <button
++            class="fold project"
++            aria-expanded={expanded}
++            title={homePath(session.workspace)}
++            onclick={() => toggleFold(key)}
+           >
+-            <button
+-              class="main"
+-              aria-current={current === copy.id ? 'page' : undefined}
+-              onclick={() => open(copy)}
+-            >
+-              <span class="name">{copy.name || copy.session}</span>
+-              <span class="when">
+-                {ago(new Date(copy.synced_at * 1000).toISOString())}
+-              </span>
+-              <span class="where">
+-                {sessions.mesh.label(sessionTarget(copy.id).machine)}
+-              </span>
+-            </button>
+-          </div>
++            <Icon name="chevron-right" size={14} />
++            {#if prefs.projectIcons}<ProjectIcon {session} size={14} />{/if}
++            <span class="label">{label}</span>
++          </button>
++          {#if expanded}{@render rows(label, sessionsHere)}{/if}
+         {/each}
+-      </div>
+-    {/if}
+-    {#if sessions.problem}<p class="none" role="alert">
+-        {sessions.problem}
+-      </p>{/if}
+-    {#if result.failed}
+-      <div class="none">
+-        <p role="alert">could not search sessions</p>
+-        <Button busy={result.loading} onclick={() => result.retry()}>
+-          try again
+-        </Button>
+-      </div>
+-    {:else if empty}
+-      <p class="none">
+-        {query || filter.hasTyped ? 'nothing matches' : 'no sessions yet'}
+-        <span aria-hidden="true">
+-          {query || filter.hasTyped ? '(・_・ )' : '(・ω・)ﾉ'}
+-        </span>
+-      </p>
+-    {:else if !copies.length && !sessions.loaded && sessions.link === 'connecting'}
+-      {#each { length: 6 } as _}<div class="ghost"></div>{/each}
+-    {/if}
+-    {#if result.more}
+-      {#key result.items}<div class="more" use:reaching></div>{/key}
++      {/if}
++      {@render folds(inline)}
++      {#if copies.length}
++        <h3>
++          saved copies · read only<span class="count">{copies.length}</span>
++        </h3>
++        <div class="rows" role="group" aria-label="saved copies">
++          {#each copies as copy (copy.id)}
++            <div
++              class="row"
++              class:open={onBoard.has(copy.id)}
++              class:current={current === copy.id}
++            >
++              <button
++                class="main"
++                aria-current={current === copy.id ? 'page' : undefined}
++                onclick={() => open(copy)}
++              >
++                <span class="name">{copy.name || copy.session}</span>
++                <span class="when">
++                  {ago(new Date(copy.synced_at * 1000).toISOString())}
++                </span>
++                <span class="where">
++                  {sessions.mesh.label(sessionTarget(copy.id).machine)}
++                </span>
++              </button>
++            </div>
++          {/each}
++        </div>
++      {/if}
++      {#if sessions.problem}<p class="none" role="alert">
++          {sessions.problem}
++        </p>{/if}
++      {#if result.failed}
++        <div class="none">
++          <p role="alert">could not search sessions</p>
++          <Button busy={result.loading} onclick={() => result.retry()}>
++            try again
++          </Button>
++        </div>
++      {:else if empty}
++        <p class="none">
++          {query || filter.hasTyped ? 'nothing matches' : 'no sessions yet'}
++          <span aria-hidden="true">
++            {query || filter.hasTyped ? '(・_・ )' : '(・ω・)ﾉ'}
++          </span>
++        </p>
++      {:else if !copies.length && !sessions.loaded && sessions.link === 'connecting'}
++        {#each { length: 6 } as _}<div class="ghost"></div>{/each}
++      {/if}
++      {#if !pageIn}{@render more()}{/if}
++    </div>
++    {#if bottom.length}
++      <div class="bottom">{@render folds(bottom)}</div>
+     {/if}
+   </nav>
+ </aside>
+ 
+-{#snippet row(session: Session)}
++{#snippet folds(items: typeof drawers)}
++  {#each items as { label, rows: matches, expanded, toggle } (label)}
++    <button class="fold" aria-expanded={expanded} onclick={toggle}>
++      <Icon name="chevron-right" size={14} />{label}<span class="count">
++        {matches.length}
++      </span>
++    </button>
++    {#if expanded}{@render rows(label, matches)}{/if}
++  {/each}
++{/snippet}
++
++{#snippet more()}
++  {#if result.more && !result.failed}
++    {#key result.items}<div class="more" use:reaching></div>{/key}
++  {/if}
++{/snippet}
++
++{#snippet rows(label: string, matches: Session[], closeWindow = false)}
++  <div class="rows" role="group" aria-label={label}>
++    {#each matches as session (session.id)}{@render row(
++        session,
++        closeWindow,
++      )}{/each}
++    {#if pageIn === matches}{@render more()}{/if}
++  </div>
++{/snippet}
++
++{#snippet row(session: Session, closeWindow: boolean)}
+   {@const machine = sessionTarget(session.id).machine}
+   {@const label = sessions.mesh.label(machine)}
+   <div
+@@ -385,7 +513,7 @@
+       if (reorderable.has(session.id)) dragging = session.id;
+     }}
+     ondragover={(event) => pointed(event, session)}
+-    ondrop={dropped}
++    ondrop={() => dropped(session.id)}
+     ondragend={() => (dragging = over = null)}
+   >
+     <button
+@@ -414,8 +542,11 @@
+       {:else}
+         <span class="when">{ago(session.activity_at)}</span>
+       {/if}
+-      <span class="where">
+-        {label ? `${label} · ` : ''}{sessionPlace(session)}
++      <span class="where place">
++        {#if prefs.projectIcons}<ProjectIcon {session} size={14} />{/if}
++        <span class="label">
++          {label ? `${label} · ` : ''}{sessionPlace(session)}
++        </span>
+       </span>
+       {#if session.search_match}
+         <span class="matched">
+@@ -453,19 +584,25 @@
+           icon="archive"
+           label={session.preferences.archived ? 'unarchive' : 'archive'}
+           title={session.preferences.archived ? 'unarchive' : 'archive'}
+-          onclick={() =>
+-            sessions.mark(session.id, {
+-              archived: !session.preferences.archived,
+-            })}
++          onclick={() => toggleArchive(session)}
+         />
++        {#if closeWindow}
++          <Button
++            variant="ghost"
++            size="sm"
++            icon="x"
++            label="close window"
++            title="close window on this board"
++            onclick={() => boards.board?.remove(`session:${session.id}`)}
++          />
++        {/if}
+       </span>
+     {/if}
+   </div>
+ {/snippet}
+ 
+ <style>
+-  /* The rail: sessions grouped by when they last moved, as the design
+-     system's sidebar draws them. */
++  /* The rail, as the design system's sidebar draws it. */
+   aside {
+     position: relative;
+     display: flex;
+@@ -505,9 +642,30 @@
+     height: 1px;
+   }
+   nav {
++    display: flex;
++    flex-direction: column;
+     flex: 1;
+     min-height: 0;
++  }
++  .scroll {
++    flex: 1;
+     padding-bottom: var(--space-5);
++  }
++  .bottom {
++    display: flex;
++    flex-direction: column;
++    flex: none;
++    max-height: 50%;
++    padding-block: var(--space-2) var(--space-4);
++    border-top: 1px solid var(--line);
++  }
++  .bottom > .rows {
++    max-height: 30dvh;
++    grid-auto-rows: max-content;
++  }
++  .scroll,
++  .bottom > .rows {
++    min-height: 0;
+     overflow-y: auto;
+     overscroll-behavior: contain;
+     scrollbar-width: thin;
+@@ -525,11 +683,12 @@
+     font-size: calc(var(--type-xs) * var(--ui-scale));
+     font-weight: var(--weight-medium);
+   }
+-  nav > h3:first-child {
++  .scroll > h3:first-child {
+     margin-top: 0;
+   }
+   .rows {
+     display: grid;
++    grid-template-columns: minmax(0, 1fr);
+     gap: 1px;
+   }
+   .needs {
+@@ -580,12 +739,14 @@
+   }
+   /* Where a dragged pin would land: a line in the accent on that side of the row. */
+   .row.before {
++    z-index: 1;
+     box-shadow: 0 -2px 0 var(--accent);
+   }
+   .row.after {
++    z-index: 1;
+     box-shadow: 0 2px 0 var(--accent);
+   }
+-  /* Open, pin and archive sit over the time while the row is pointed at or
++  /* Row actions sit over the time while the row is pointed at or
+      has focus within, on the row's own tone. */
+   .actions {
+     position: absolute;
+@@ -622,6 +783,18 @@
+     border-radius: var(--r-sm);
+     cursor: pointer;
+   }
++  .bottom > .fold,
++  .fold.project {
++    flex: none;
++    margin: 0;
++    padding-block: var(--space-3);
++  }
++  .fold.project {
++    font-size: calc(var(--type-sm) * var(--ui-scale));
++  }
++  .project ~ .project {
++    margin-top: var(--space-5);
++  }
+   .fold:hover {
+     color: var(--text);
+   }
+@@ -659,8 +832,11 @@
+   /* The rows sit at fractional heights, so the edges the two meet on come out
+      half covered; a pixel of the tint over the join closes it. */
+   .row.open + .row.open {
++    margin-top: -1px;
+     border-top-left-radius: 0;
+     border-top-right-radius: 0;
++  }
++  .row.open + .row.open:not(.before, .after) {
+     box-shadow: 0 -1px 0 var(--row);
+   }
+   /* An ACP agent's session carries a small mark before its name, like the pinned star. */
+@@ -687,8 +863,19 @@
+     font-variant-numeric: tabular-nums;
+     white-space: nowrap;
+   }
++  .label {
++    overflow: hidden;
++    white-space: nowrap;
++    text-overflow: ellipsis;
++  }
++  .place {
++    display: flex;
++    align-items: center;
++    gap: var(--space-3);
++  }
+   .where {
+     grid-area: where;
++    margin-top: var(--space-1);
+     overflow: hidden;
+     color: var(--muted);
+     font-size: calc(var(--type-sm) * var(--ui-scale));
+diff --git a/web/src/lib/Settings.svelte b/web/src/lib/Settings.svelte
+index 1feaca38c..163739486 100644
+--- a/web/src/lib/Settings.svelte
++++ b/web/src/lib/Settings.svelte
+@@ -20,6 +20,7 @@
+   import ComputersSettings from './settings/ComputersSettings.svelte';
+   import PairingSettings from './settings/PairingSettings.svelte';
+   import BrowserSettings from './settings/BrowserSettings.svelte';
++  import ProjectIconsSettings from './settings/ProjectIconsSettings.svelte';
+   import AccountsSettings from './settings/AccountsSettings.svelte';
+   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
+   import ToolSignIns from './settings/ToolSignIns.svelte';
+@@ -164,6 +165,12 @@
+           description:
+             'Choose how sessions and the canvas are arranged in this browser.',
+         },
++        {
++          id: 'project-icons',
++          label: 'project icons',
++          description:
++            'Choose an icon for each workspace in this browser. Click an icon to change it.',
++        },
+         {
+           id: 'notifications',
+           label: 'notifications',
+@@ -436,6 +443,9 @@
+       {#if selected === 'appearance' || selected === 'layout' || selected === 'notifications'}
+         <BrowserSettings section={selected} />
+       {/if}
++      {#if selected === 'project-icons'}
++        <ProjectIconsSettings />
++      {/if}
+       {#if selected === 'connection'}
+         <p class="connection-note">
+           Forgetting this pairing makes this browser delete its key, so it stops
+diff --git a/web/src/lib/board/board.svelte.ts b/web/src/lib/board/board.svelte.ts
+index cfa8bd9e4..d9566bafe 100644
+--- a/web/src/lib/board/board.svelte.ts
++++ b/web/src/lib/board/board.svelte.ts
+@@ -434,13 +434,14 @@ export class Board {
+    * canvas as 1.
+    */
+   zoomOf(window: string): number {
++    return this.canvasZoomOf(window) * this.windowZoom(window);
++  }
++
++  canvasZoomOf(window: string): number {
+     const canvas = this.#fillingBoard(window)
+       ? null
+       : canvasOf(this.root, window);
+-    return (
+-      (canvas ? this.#camera.shownOf(canvas.id).zoom : 1) *
+-      this.windowZoom(window)
+-    );
++    return canvas ? this.#camera.shownOf(canvas.id).zoom : 1;
+   }
+ 
+   moved(canvas: string, viewport: Viewport) {
+@@ -1148,6 +1149,10 @@ export class Board {
+     if (this.windows[node]) this.selected = node;
+   }
+ 
++  deselect() {
++    this.selected = null;
++  }
++
+   select(id: string, source: 'explicit' | 'hover' = 'explicit') {
+     const path = paneTrail(this.root, id);
+     if (!this.windows[id] && !(path && path.length > 1)) return;
+diff --git a/web/src/lib/chat/Chat.svelte b/web/src/lib/chat/Chat.svelte
+index b95eca804..a1fd463e1 100644
+--- a/web/src/lib/chat/Chat.svelte
++++ b/web/src/lib/chat/Chat.svelte
+@@ -647,6 +647,7 @@
+   let top = $state<HTMLElement>();
+   let list = $state<HTMLElement>();
+   let pinned = $state(true);
++  let fillsWindow = $state(false);
+   let farFromBottom = $state(false);
+   const scrollPin = new ScrollPin();
+   let layoutBefore: ScrollSample | null = null;
+@@ -1299,7 +1300,14 @@
+   function mark() {
+     const blocks = list?.children;
+     if (!scroller || !blocks?.length) return;
+-    const edge = scroller.getBoundingClientRect().top;
++    // On the first scroll away from the end the header still covers older
++    // messages. Anchor at its visible edge before the viewport shrinks.
++    const header = scroller.classList.contains('backfilled')
++      ? scroller.closest('.window')?.querySelector(':scope > header.dynamic')
++      : null;
++    const edge =
++      header?.getBoundingClientRect().bottom ??
++      scroller.getBoundingClientRect().top;
+     let low = 0;
+     let high = blocks.length - 1;
+     while (low < high) {
+@@ -1374,14 +1382,25 @@
+   $effect(() => {
+     if (!scroller || !thread) return;
+     const view = scroller;
+-    const observer = new ResizeObserver(() => {
++    const card = view.closest('.window');
++    const content = thread;
++    const observer = new ResizeObserver((entries) => {
++      // Compare against the whole card, not the viewport that the folding
++      // header resizes. Otherwise a nearly full chat can oscillate.
++      fillsWindow =
++        !!card &&
++        content.getBoundingClientRect().height >
++          card.getBoundingClientRect().height;
+       placeList();
+       if (pinned) {
+         if (scrollPin.scrolledUp(scrollSample(view))) {
+           scrolled();
+           return;
+         }
+-        return scrollTo(view.scrollHeight);
++        // Resizing the viewport already notifies the virtualizer. Updating
++        // its range here too can resize the thread during observer delivery.
++        const viewportOnly = entries.length === 1 && entries[0].target === view;
++        return scrollTo(view.scrollHeight, !viewportOnly);
+       }
+       hold();
+     });
+@@ -1416,14 +1435,14 @@
+    * put it neither unpins nor moves where they are reading. A wheel that moves
+    * it on in the same frame still counts as theirs.
+    */
+-  function scrollTo(top: number) {
++  function scrollTo(top: number, sync = true) {
+     if (!scroller) return;
+     const before = scroller.scrollTop;
+     scroller.scrollTop = top;
+     const after = scroller.scrollTop;
+     scrollPin.noteWrite(before, after);
+     if (reading?.top === before) reading.top = after;
+-    rows.syncScroll(after);
++    if (sync) rows.syncScroll(after);
+   }
+ 
+   // On a phone the composer floats over the thread, which scrolls on under it;
+@@ -2224,6 +2243,7 @@
+   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the keys scroll a focused log) -->
+   <div
+     class="scroller nowheel"
++    class:backfilled={pinned && fillsWindow}
+     class:following={pinned && running && overlayScrollbars}
+     bind:this={scroller}
+     onscroll={scrolled}
+@@ -3550,6 +3570,9 @@
+     overscroll-behavior: contain;
+     scrollbar-width: thin;
+   }
++  :global(.window:has(> header.dynamic)) .scroller {
++    scrollbar-gutter: stable;
++  }
+   /* A floating scrollbar fades in and out on every streamed line, a dozen
+      frames a second; following the end, there is nothing to show. */
+   .scroller.following {
+diff --git a/web/src/lib/chat/virtual.svelte.ts b/web/src/lib/chat/virtual.svelte.ts
+index 15fe95398..95d956d6c 100644
+--- a/web/src/lib/chat/virtual.svelte.ts
++++ b/web/src/lib/chat/virtual.svelte.ts
+@@ -80,6 +80,12 @@ export function placeVirtualRows(
+   list.style.paddingBottom = `${below}px`;
+ }
+ 
++// Replacing a row by its spacer must not shift the rows below it. offsetHeight
++// rounds each row; the painted bounds include canvas and window transforms.
++function rowHeight(row: HTMLElement): number {
++  return parseFloat(getComputedStyle(row).height) || row.offsetHeight;
++}
++
+ /**
+  * A TanStack virtualizer read through runes. `options` is read again
+  * whenever what it reads changes, before the DOM updates, so rows added
+@@ -105,6 +111,7 @@ export class VirtualList {
+         scrollToFn: (offset, { adjustments = 0 }) =>
+           scrollTo(offset + adjustments),
+         observeElementRect,
++        measureElement: rowHeight,
+         observeElementOffset: (instance, cb) => {
+           this.#reportOffset = cb;
+           const stop = observeElementOffset(instance, cb);
+@@ -155,7 +162,7 @@ export class VirtualList {
+     // its resize observer. a row dropped before that fires keeps its estimate,
+     // which can flip the drawn range back and forth every frame.
+     if (row.isConnected)
+-      this.virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
++      this.virtualizer.resizeItem(Number(row.dataset.index), rowHeight(row));
+   };
+ 
+   #place(list: HTMLElement) {
+diff --git a/web/src/lib/nodes/SessionNode.svelte b/web/src/lib/nodes/SessionNode.svelte
+index 13b4f49fd..53cf85236 100644
+--- a/web/src/lib/nodes/SessionNode.svelte
++++ b/web/src/lib/nodes/SessionNode.svelte
+@@ -13,6 +13,7 @@
+   import ModelPicker from '../chat/ModelPicker.svelte';
+   import { place } from '../ui/format';
+   import { windowBoard } from '../board/boards.svelte';
++  import { popup } from '../board/popouts.svelte';
+   import { busy } from '../transcript/live.svelte';
+   import { prefs } from '../ui/prefs.svelte';
+   import { notifications } from '../sessions/notifications.svelte';
+@@ -24,6 +25,10 @@
+   import { sessionExports } from '../sessions/export/exports.svelte';
+   import { serviceEnabled } from '../runtime/services.svelte';
+   import EditorServersButton from '../EditorServersButton.svelte';
++  import LiveFace from '../LiveFace.svelte';
++  import ProjectIcon from '../workspace/ProjectIcon.svelte';
++  import { sessionColour } from '../workspace/colour';
++  import { projectLabel } from '../workspace/project';
+   import SessionMarks from '../sessions/SessionMarks.svelte';
+   import { sessions } from '../sessions/sessions.svelte';
+   import BrowsersButton from '../BrowsersButton.svelte';
+@@ -42,6 +47,12 @@
+   const reading = $derived(sessions.readings.get(data.sessionId));
+   const getBoard = windowBoard();
+   const board = $derived(getBoard());
++  const dynamic = $derived(
++    !popup && prefs.dynamicHeaders && !!board?.placedOf(id),
++  );
++  const distant = $derived(
++    dynamic && !selected && !blocked && board && board.canvasZoomOf(id) < 0.45,
++  );
+   const docked = (chip: ChipKind) => !board?.hasChip(id, chip);
+   // compact composer moves model and context up, unless bars are compact too, then the composer rests
+   const raised = $derived(prefs.compactComposer && !prefs.compactBars);
+@@ -167,7 +178,15 @@
+       />
+     </span>
+   {/if}
+-  {#if under === prefs.compactBars && docked('jobs')}
++  {#if !dynamic && under === prefs.compactBars}{@render jobs(under)}{/if}
++  {#if under === prefs.compactBars && sessionExports.of(data.sessionId)}
++    <span class="chip-slot nodrag">
++      <ExportButton sessionId={data.sessionId} />
++    </span>
++  {/if}
++{/snippet}
++{#snippet jobs(under: boolean)}
++  {#if docked('jobs')}
+     <span class="chip-slot nodrag" data-chip="jobs">
+       <JobsButton
+         sessionId={data.sessionId}
+@@ -176,11 +195,6 @@
+       />
+     </span>
+   {/if}
+-  {#if under === prefs.compactBars && sessionExports.of(data.sessionId)}
+-    <span class="chip-slot nodrag">
+-      <ExportButton sessionId={data.sessionId} />
+-    </span>
+-  {/if}
+ {/snippet}
+ {#snippet context(under: boolean)}
+   {#if session && docked('context')}
+@@ -212,7 +226,15 @@
+     />
+   {/if}
+ {/snippet}
++{#snippet projectIcon()}
++  {#if session}<ProjectIcon {session} editable size={16} />{/if}
++{/snippet}
++{#snippet status()}<LiveFace {session} />{/snippet}
+ {#snippet bar()}{@render chips(false)}{/snippet}
++{#snippet actions(prominent: boolean)}
++  {#if !prominent && !prefs.compactBars}{@render terminal()}{/if}
++  {#if dynamic}{@render jobs(false)}{/if}
++{/snippet}
+ {#snippet menu()}
+   <SessionMarks {session} />
+   {#if session && !target.machine && sessions.mesh.peers.size}
+@@ -251,10 +273,18 @@
+   unread={notifications.unread.has(data.sessionId)}
+   attention={notifications.flashing.has(data.sessionId)}
+   title={sessions.mesh.title(data.sessionId, copy?.name ?? session?.name)}
+-  place={session ? place(session.workspace) : undefined}
++  place={session ? projectLabel(session) : undefined}
++  leading={!popup && session && prefs.projectIcons ? projectIcon : undefined}
++  banner={dynamic && session
++    ? {
++        distant: !!distant,
++        colour: prefs.sessionColours ? sessionColour(session.id) : undefined,
++        status: prefs.headerKaomoji && working && !blocked ? status : undefined,
++      }
++    : undefined}
+   menu={blocked ? undefined : menu}
+   meta={blocked || prefs.compactBars ? undefined : bar}
+-  tools={blocked || prefs.compactBars ? undefined : terminal}
++  tools={blocked || (prefs.compactBars && !dynamic) ? undefined : actions}
+ >
+   {#if blocked || session || !missing}
+     <SessionChat
+diff --git a/web/src/lib/nodes/WindowFrame.svelte b/web/src/lib/nodes/WindowFrame.svelte
+index 62097a660..c7dbfd64d 100644
+--- a/web/src/lib/nodes/WindowFrame.svelte
++++ b/web/src/lib/nodes/WindowFrame.svelte
+@@ -1,4 +1,5 @@
+ <script lang="ts">
++  import { devicePixelRatio } from 'svelte/reactivity/window';
+   import { paired } from '../pairing/mode';
+   import type { Snippet } from 'svelte';
+   import type { Attachment } from 'svelte/attachments';
+@@ -23,6 +24,8 @@
+     selected,
+     title,
+     place,
++    leading,
++    banner,
+     meta,
+     tools,
+     menu,
+@@ -36,9 +39,12 @@
+     selected: boolean;
+     title: string;
+     place?: string;
++    leading?: Snippet;
++    /** Give an unselected window a second line for its title and optional status. */
++    banner?: { distant?: boolean; colour?: string; status?: Snippet };
+     meta?: Snippet;
+     /** Buttons of the view's own that join the window's, as small ghost Buttons before its menu. */
+-    tools?: Snippet;
++    tools?: Snippet<[prominent: boolean]>;
+     /** The view's own entries in the window menu, under its zoom, each a `.item` with `role="menuitem"`. */
+     menu?: Snippet;
+     autoHeight?: boolean;
+@@ -54,6 +60,7 @@
+   const percent = $derived(Math.round(zoom * 100));
+   const expandable = $derived(!!board?.expandable(id));
+   const expanded = $derived(board?.expanded === id);
++  const prominent = $derived(!!banner && !selected && !expanded);
+ 
+   /** A double-click on the bar itself, not on a control in it, fills the board with the window or puts it back. */
+   function dblclick(event: MouseEvent) {
+@@ -66,15 +73,32 @@
+ 
+   // A bar too narrow for its chips moves them into the menu, keeping room
+   // for the title. Their width is measured while they stand in the bar.
+-  const KEEP = 150;
++  const keep = $derived(150 + (leading ? 32 : 0) + (banner ? 40 : 0));
+   let width = $state(0);
+   let natural = $state(0);
+   let shown = $state(0);
+-  const folded = $derived(natural > 0 && width > 0 && width < natural + KEEP);
++  // Reserve the zoom reset before scaling the toolbar so it cannot push
++  // the terminal button over the project icon on a narrow card.
++  const room = $derived(width - (banner && percent !== 100 ? 56 : 0));
++  const camera = $derived(banner ? (board?.canvasZoomOf(id) ?? 1) : 1);
++  const controls = $derived(
++    Math.max(1, Math.min(1 / camera, 2.5, room / Math.max(210, keep))),
++  );
++  const folded = $derived(
++    prominent || (natural > 0 && width > 0 && room / controls < natural + keep),
++  );
+   $effect(() => {
+     if (!folded) natural = shown;
+   });
+ 
++  // Measure at a fixed size so fitting the rendered heading cannot feed
++  // back into the measurement. The slot already excludes the working face.
++  let available = $state(0);
++  let sample = $state(0);
++  const fit = $derived(
++    available && sample ? ((available - 2) * 32) / sample : Infinity,
++  );
++
+   let open = $state(false);
+   let button = $state<HTMLElement>();
+ 
+@@ -128,29 +152,61 @@
+   class:selected
+   class:auto-height={autoHeight}
+   class:slim={prefs.compactBars}
++  style:--window-zoom={zoom}
+ >
+   <!-- svelte-ignore a11y_no_static_element_interactions (the focus button in it does the same from the keyboard) -->
+   <header
+     class="window-handle"
++    class:dynamic={!!banner}
++    style:--canvas-zoom={prominent ? camera : undefined}
++    style:--control-scale={banner ? controls : undefined}
++    style:--scroll-step={banner
++      ? `${zoom / (devicePixelRatio.current ?? 1)}px`
++      : undefined}
++    class:distant={prominent && banner?.distant}
++    class:two-lines={prominent && banner?.distant && fit < 46}
++    style:--fit={prominent && Number.isFinite(fit) ? `${fit}px` : undefined}
++    class:prominent
++    class:coloured={prominent && !!banner?.colour}
++    style:--session-colour={prominent ? banner?.colour : undefined}
+     class:unread-attention={attention}
+     bind:clientWidth={width}
+     ondblclick={dblclick}
+     {@attach bearings}
+   >
+-    {#if unread}<span
+-        class="unread-dot"
+-        role="img"
+-        aria-label="unread"
+-        title="unread"
+-      ></span>{/if}
+-    <h2 title={place ? `${title} in ${place}` : title}>
+-      {title}{#if place}<span class="in">in {place}</span>{/if}
+-    </h2>
++    {#if leading || prominent || unread}
++      <div class="project" title={place}>
++        {@render leading?.()}
++        {#if prominent && place}<span>{place}</span>{/if}
++        {#if unread}<span
++            class="unread-dot"
++            role="img"
++            aria-label="unread"
++            title="unread"
++          ></span>{/if}
++      </div>
++    {/if}
++    <div class="headline">
++      <h2
++        title={place ? `${title} in ${place}` : title}
++        bind:clientWidth={available}
++      >
++        {title}{#if place && !prominent}<span class="in">in {place}</span>{/if}
++      </h2>
++      {#if prominent}
++        <span class="measure" aria-hidden="true" bind:offsetWidth={sample}>
++          {title}
++        </span>
++      {/if}
++      {#if prominent && banner?.status}
++        <span class="status">{@render banner.status()}</span>
++      {/if}
++    </div>
+     {#if meta && !folded}<span class="meta">
+         <span class="row" bind:clientWidth={shown}>{@render meta()}</span>
+       </span>{/if}
+-    {#if tools}{@render tools()}{/if}
+-    {#if percent !== 100}
++    {#if tools}{@render tools(prominent)}{/if}
++    {#if percent !== 100 && !prominent}
+       <button
+         class="level nodrag"
+         aria-label={`Window at ${percent}%, back to 100%`}
+@@ -246,7 +302,7 @@
+       onclick={() => (popup ? close() : board?.remove(id))}
+     />
+   </header>
+-  <div class="body nodrag" style:--window-zoom={zoom}>
++  <div class="body nodrag">
+     <div
+       class="view"
+       class:zoomed={zoom !== 1}
+@@ -273,6 +329,11 @@
+     box-shadow: var(--window);
+     transition: box-shadow var(--dur-slow) var(--ease-out);
+   }
++  /* Keep scaled chat text on the same layer when selection changes. Otherwise
++     changing the header can re-rasterize it at a different subpixel origin. */
++  .window:has(> header.dynamic) {
++    transform: translateZ(0);
++  }
+   .window.selected {
+     box-shadow: var(--float);
+   }
+@@ -283,19 +344,31 @@
+   :global(.window-slot[data-place='canvas']) .window.auto-height .body {
+     overflow: visible;
+   }
++  /* Interpolate first, then snap the moving edge to the transcript's scroll
++     increment. A fractional edge makes pinned text alternate between pixels. */
++  @property --window-header-size {
++    syntax: '<length>';
++    inherits: false;
++    initial-value: 40px;
++  }
+   /* the window menu hangs from the bar, not its button, to stay inside a narrow window */
+   header {
+     --menu-edge: 8px;
+     --glyph-gap: 20px;
+     --bar-gap: var(--space-4);
++    --compact-height: 40px;
++    --bar-height: var(--compact-height);
++    --bar-inset: var(--space-6);
++    --headline-height: 0px;
+     position: relative;
+     z-index: 10;
+     display: flex;
+     flex: none;
+     align-items: center;
+     gap: var(--bar-gap);
+-    height: 40px;
+-    padding: 0 var(--space-6);
++    --window-header-size: calc(var(--bar-height) + var(--headline-height));
++    height: var(--window-header-size);
++    padding: 0 var(--bar-inset) var(--headline-height);
+     border-radius: var(--r-xl) var(--r-xl) 0 0;
+     cursor: grab;
+     user-select: none;
+@@ -342,19 +415,211 @@
+   .slim header {
+     --glyph-gap: 16px;
+     --bar-gap: var(--space-3);
+-    height: var(--h-sm);
+-    padding: 0 var(--space-5);
++    --compact-height: var(--h-sm);
++    --bar-inset: var(--space-5);
+   }
+   .slim h2 {
+     font-size: calc(var(--type-sm) * var(--canvas-scale));
+   }
+   .slim .level,
+-  .slim header :global(.btn) {
++  .slim header :global(.btn:not(dialog .btn)) {
+     --h: var(--h-xs);
+   }
+   .slim .level {
+     height: var(--h-xs);
+   }
++  .headline {
++    display: contents;
++  }
++  header.dynamic {
++    --bar-height: max(
++      var(--compact-height),
++      round(up, 30px * var(--control-scale), var(--scroll-step))
++    );
++    --bar-inset: min(29px, var(--space-6) * var(--control-scale));
++    --project-scale: min(2, var(--control-scale));
++    --compact-title: var(--type-md);
++    --edge: round(nearest, var(--window-header-size), var(--scroll-step));
++    height: var(--edge);
++    background: var(--surface);
++  }
++  .dynamic > .meta,
++  .dynamic > :global(.btn),
++  .dynamic > .host > :global(.btn),
++  .dynamic > :global([data-chip='jobs']) {
++    zoom: var(--control-scale);
++  }
++  .dynamic .project {
++    zoom: var(--project-scale);
++  }
++  /* Reveal older lines under the bar instead of scrolling a pinned chat on
++     every frame. The compact bar still reserves its usual space. */
++  .window:has(:global(.scroller.backfilled)) > header.dynamic {
++    margin-bottom: calc(var(--bar-height) - var(--edge));
++  }
++  /* The canvas scales the whole frame. Compensate for the camera, not the
++     window's own zoom, which only scales its body. */
++  header.prominent {
++    --headline-size: clamp(
++      var(--type-3xl) * var(--canvas-scale),
++      var(--type-3xl) * var(--canvas-scale) / var(--canvas-zoom, 1),
++      var(--type-3xl) * 2
++    );
++    --headline-line: calc(1.25 * var(--headline-size));
++    --headline-height: calc(var(--headline-line) + var(--space-6));
++    padding-bottom: calc(var(--headline-height) - 2 * var(--space-3));
++    background: var(--field);
++  }
++  header.coloured {
++    background: color-mix(in oklab, var(--session-colour) 12%, var(--surface));
++  }
++  .project {
++    display: flex;
++    align-items: center;
++    gap: var(--space-3);
++    min-width: 0;
++  }
++  .prominent .project {
++    margin-inline-end: auto;
++    color: color-mix(in oklab, var(--muted) 80%, var(--text));
++    font-size: calc(var(--type-sm) * var(--canvas-scale));
++    font-weight: var(--weight-medium);
++    line-height: 1.45;
++  }
++  .project span {
++    overflow: hidden;
++    white-space: nowrap;
++    text-overflow: ellipsis;
++  }
++  .dynamic .headline {
++    position: relative;
++    top: calc(var(--bar-height) / 2);
++    translate: 0 -50%;
++    display: flex;
++    align-self: flex-start;
++    pointer-events: none;
++    flex: 1 1 80px;
++    min-width: 0;
++    gap: var(--space-5);
++    line-height: 1.25;
++  }
++  .dynamic h2 {
++    pointer-events: auto;
++  }
++  .slim header.dynamic {
++    --compact-title: var(--type-sm);
++  }
++  .dynamic:not(.prominent) h2 {
++    font-size: calc(
++      var(--compact-title) * var(--canvas-scale) * var(--project-scale)
++    );
++  }
++  .dynamic:not(.prominent) .project {
++    flex: none;
++  }
++  .dynamic:not(.prominent) .project + .headline {
++    /* Keep the title's origin at the bar inset while it clears the icon. */
++    --leading: calc(var(--h-sm) * var(--project-scale) + var(--bar-gap));
++    margin-inline-start: calc(-1 * var(--leading));
++    padding-inline-start: var(--leading);
++  }
++  .dynamic.prominent .headline {
++    position: absolute;
++    overflow: clip;
++    inset-inline: var(--bar-inset);
++    top: calc(var(--bar-height) + var(--space-1));
++    translate: 0 0;
++  }
++  .measure {
++    position: absolute;
++    visibility: hidden;
++    width: max-content;
++    height: 0;
++    white-space: nowrap;
++    font-size: 32px;
++    font-weight: var(--weight-strong);
++    letter-spacing: -0.025em;
++  }
++  .prominent h2 {
++    font-size: clamp(
++      max(20px, var(--headline-size) * 0.6),
++      var(--fit, var(--headline-size)),
++      var(--headline-size)
++    );
++    line-height: var(--headline-line);
++    letter-spacing: -0.025em;
++  }
++  .status {
++    flex: none;
++    line-height: var(--headline-line);
++    max-width: 45%;
++    overflow: hidden;
++    font-size: calc(var(--headline-size) * 2 / 3);
++  }
++  /* Stop enlarging at 40% zoom. Extra width is breathing room. */
++  header.distant {
++    --headline-size: min(60px, var(--type-3xl) / var(--canvas-zoom));
++    --headline-line: calc(1.2 * var(--headline-size));
++  }
++  .distant .status {
++    font-size: calc(46px * 2 / 3);
++  }
++  header.two-lines {
++    --headline-size: 46px;
++    --headline-height: calc(2 * var(--headline-line) + 29px);
++  }
++  .two-lines h2 {
++    display: -webkit-box;
++    -webkit-box-orient: vertical;
++    -webkit-line-clamp: 2;
++    white-space: normal;
++    overflow-wrap: anywhere;
++    text-wrap: balance;
++    font-size: clamp(
++      30px,
++      1.85 * var(--fit, var(--headline-size)),
++      var(--headline-size)
++    );
++    line-height: var(--headline-line);
++    height: calc(2 * var(--headline-line));
++  }
++  @media (prefers-reduced-motion: no-preference) {
++    header.dynamic {
++      --fold: var(--dur-slow) var(--ease-out);
++      transition:
++        --window-header-size var(--fold),
++        padding var(--fold),
++        background-color var(--dur-base) ease;
++    }
++    .dynamic .headline {
++      transition:
++        top var(--fold),
++        translate var(--fold),
++        padding-inline-start var(--fold);
++    }
++    .dynamic h2 {
++      transition:
++        font-size var(--fold),
++        color var(--dur-base) ease;
++    }
++    /* Let the title move clear before revealing the project name. */
++    .dynamic.prominent .project {
++      animation: reveal-place var(--dur-quick) 50ms backwards;
++    }
++    .dynamic .in {
++      animation: reveal-place 120ms var(--dur-quick) backwards;
++    }
++    @keyframes reveal-place {
++      from {
++        opacity: 0;
++      }
++    }
++  }
++  @media (prefers-reduced-motion: reduce) {
++    .dynamic h2 {
++      transition: none;
++    }
++  }
+   /* Below the bar's width the title, then this, give way: the window's own
+      buttons always stay inside it. The clip lifts while a chip's menu is
+      open, since that menu hangs below the bar and the clip would hide it. */
+diff --git a/web/src/lib/settings/BrowserSettings.svelte b/web/src/lib/settings/BrowserSettings.svelte
+index ea17e6ee7..c15381702 100644
+--- a/web/src/lib/settings/BrowserSettings.svelte
++++ b/web/src/lib/settings/BrowserSettings.svelte
+@@ -92,6 +92,17 @@
+     | 'focusOnHover'
+     | 'canvasOnPhone'
+     | 'sidebarRight'
++    | 'boardSessionsFirst'
++    | 'boardHeading'
++    | 'closeBoardSessions'
++    | 'closeOnArchive'
++    | 'groupSessionsByProject'
++    | 'separateWorking'
++    | 'pinWorking'
++    | 'pinArchived'
++    | 'dynamicHeaders'
++    | 'headerKaomoji'
++    | 'sessionColours'
+     | 'deskLeft'
+     | 'replySuggestions'
+     | 'collapseTraces'
+@@ -552,13 +563,14 @@
+   }
+ </script>
+ 
+-{#snippet toggle(flag: Flag, label: string, help: string)}
++{#snippet toggle(flag: Flag, label: string, help: string, disabled = false)}
+   <div class="row">
+     <Field inline {label} {help}>
+       {#snippet control({ id, describedby })}
+         <Switch
+           {id}
+           aria-describedby={describedby}
++          {disabled}
+           bind:checked={prefs[flag]}
+         />
+       {/snippet}
+@@ -1188,6 +1200,49 @@
+         'sessions on the right',
+         'the sidebar sits on the right, and search and settings move to the left of the top bar.',
+       )}
++      {@render toggle(
++        'boardSessionsFirst',
++        'board sessions first',
++        'show open sessions first, with pinned chats at the top of the board.',
++      )}
++      {@render toggle(
++        'boardHeading',
++        'board name and count',
++        'show the board name and the number of sessions listed in its section.',
++        !prefs.boardSessionsFirst,
++      )}
++      {@render toggle(
++        'closeBoardSessions',
++        'close button on board sessions',
++        'add a close button to the right of archive. closing a window keeps the session.',
++        !prefs.boardSessionsFirst,
++      )}
++      {@render toggle(
++        'closeOnArchive',
++        'close on archive',
++        'archiving from the sidebar also closes the chat on this board. other boards keep their copies.',
++      )}
++      {@render toggle(
++        'groupSessionsByProject',
++        'group by project',
++        'group the remaining sessions by project instead of date.',
++      )}
++      {@render toggle(
++        'separateWorking',
++        'separate working section',
++        'give working sessions their own section above archived.',
++      )}
++      {@render toggle(
++        'pinWorking',
++        'pin working to the bottom',
++        'keep the working section visible as you scroll.',
++        !prefs.separateWorking,
++      )}
++      {@render toggle(
++        'pinArchived',
++        'pin archived to the bottom',
++        'keep archived visible as you scroll.',
++      )}
+       <div class="row-text">
+         <Field
+           label="default session filter"
+@@ -1206,6 +1261,24 @@
+         </Field>
+       </div>
+     </SettingsPanel>
++    <SettingsPanel summary="session cards">
++      {@render toggle(
++        'dynamicHeaders',
++        'dynamic headers',
++        'expand the title and project on unselected session windows on the canvas.',
++      )}
++      {@render toggle(
++        'headerKaomoji',
++        'header kaomoji',
++        'show the working face beside the expanded title.',
++        !prefs.dynamicHeaders,
++      )}
++      {@render toggle(
++        'sessionColours',
++        'session colours',
++        'tint expanded session headers on the canvas.',
++      )}
++    </SettingsPanel>
+     <SettingsPanel summary="chat windows">
+       {@render toggle(
+         'replySuggestions',
+diff --git a/web/src/lib/settings/ProjectIconsSettings.svelte b/web/src/lib/settings/ProjectIconsSettings.svelte
+new file mode 100644
+index 000000000..410243735
+--- /dev/null
++++ b/web/src/lib/settings/ProjectIconsSettings.svelte
+@@ -0,0 +1,60 @@
++<script lang="ts">
++  import { sessionTarget } from '../api/transport';
++  import { sessions } from '../sessions/sessions.svelte';
++  import { homePath } from '../ui/format';
++  import Field from '../ui/parts/Field.svelte';
++  import Switch from '../ui/parts/Switch.svelte';
++  import { prefs } from '../ui/prefs.svelte';
++  import { projectKey, projectLabel } from '../workspace/project';
++  import ProjectIcon from '../workspace/ProjectIcon.svelte';
++  import SettingsEmpty from './SettingsEmpty.svelte';
++  import SettingsPane from './SettingsPane.svelte';
++
++  const projects = $derived.by(() => {
++    const unique = new Map(sessions.all.map((s) => [projectKey(s), s]));
++    return [...unique].sort(([, a], [, b]) =>
++      projectLabel(a).localeCompare(projectLabel(b)),
++    );
++  });
++</script>
++
++<SettingsPane>
++  <Field
++    inline
++    label="show project icons"
++    help="In the sidebar and session headers. Hiding icons keeps your choices."
++  >
++    {#snippet control({ id, describedby })}
++      <Switch
++        {id}
++        aria-describedby={describedby}
++        bind:checked={prefs.projectIcons}
++      />
++    {/snippet}
++  </Field>
++  {#each projects as [key, session] (key)}
++    {@const machine = sessions.mesh.label(sessionTarget(session.id).machine)}
++    <div class="project">
++      <Field
++        inline
++        label={projectLabel(session)}
++        help={(machine ? `${machine} · ` : '') + homePath(session.workspace)}
++      >
++        {#snippet control({ id, describedby })}
++          <ProjectIcon {session} editable size={24} {id} {describedby} />
++        {/snippet}
++      </Field>
++    </div>
++  {:else}
++    <SettingsEmpty
++      title={sessions.loaded ? 'no projects yet' : 'loading projects…'}
++      description="Projects appear here when you open sessions in them."
++    />
++  {/each}
++</SettingsPane>
++
++<style>
++  .project {
++    overflow-wrap: anywhere;
++  }
++</style>
+diff --git a/web/src/lib/settings/SettingsIcon.svelte b/web/src/lib/settings/SettingsIcon.svelte
+index 57b204faa..372a938a9 100644
+--- a/web/src/lib/settings/SettingsIcon.svelte
++++ b/web/src/lib/settings/SettingsIcon.svelte
+@@ -7,6 +7,7 @@
+     'extension-directory': 'plug',
+     appearance: 'palette',
+     layout: 'panels-top-left',
++    'project-icons': 'folder',
+     notifications: 'bell',
+     personas: 'user',
+     computers: 'server',
+diff --git a/web/src/lib/tiles/WindowSlot.svelte b/web/src/lib/tiles/WindowSlot.svelte
+index d3c682113..68177b5dc 100644
+--- a/web/src/lib/tiles/WindowSlot.svelte
++++ b/web/src/lib/tiles/WindowSlot.svelte
+@@ -108,7 +108,29 @@
+     });
+   }
+ 
+-  function focusWindow() {
++  // Svelte Flow suppresses the click after a drag. Wait for that click
++  // before selecting, so moving a card neither folds it nor reads it.
++  function expandedHeader(event: Event) {
++    return (
++      event.target instanceof Element &&
++      event.target.closest('.window-handle.prominent')
++    );
++  }
++
++  function draggingSurface(event: MouseEvent) {
++    return (
++      expandedHeader(event) &&
++      !(event.target as Element).closest('button, input, .nodrag')
++    );
++  }
++
++  function focusWindow(event?: FocusEvent) {
++    if (
++      event &&
++      expandedHeader(event) &&
++      (event.target as Element).closest('button:active')
++    )
++      return;
+     if (board.selected !== window || board.revealPane !== window)
+       board.select(window);
+   }
+@@ -162,7 +184,22 @@
+     data-type={type}
+     data-buffered={buffered(type) || undefined}
+     data-place={over ? 'tile' : board.placeOf(window)}
+-    onpointerdowncapture={() => board.select(window)}
++    onpointerdowncapture={(event) => {
++      if (!expandedHeader(event)) board.select(window);
++    }}
++    onmousedowncapture={(event) => {
++      // Keep the previous editor focused rather than focusing the flow node.
++      if (draggingSurface(event)) event.preventDefault();
++    }}
++    onclickcapture={(event) => {
++      if (!expandedHeader(event)) return;
++      if (
++        draggingSurface(event) &&
++        document.activeElement instanceof HTMLElement
++      )
++        document.activeElement.blur();
++      focusWindow();
++    }}
+     onfocusin={focusWindow}
+     {@attach away ? null : hosted(board.id, window, make(board, window))}
+   ></div>
+diff --git a/web/src/lib/ui/foundation/theme.ts b/web/src/lib/ui/foundation/theme.ts
+index b6cc096f1..4a1959037 100644
+--- a/web/src/lib/ui/foundation/theme.ts
++++ b/web/src/lib/ui/foundation/theme.ts
+@@ -3,6 +3,8 @@
+ // solved against the surfaces they sit on until they meet their WCAG floor, so
+ // any colours a person picks stay readable. Pure: first-paint.ts inlines it.
+ 
++export const SESSION_HUES = 12;
++
+ export type ThemeMode = 'light' | 'dark';
+ 
+ export interface Seeds {
+@@ -180,6 +182,11 @@ export function themeVariables(
+     seeds.danger || (dark ? '#ff8b79' : '#ce2700'),
+   );
+   const [warning, warningSoft] = tone(dark ? '#f0b65a' : '#9a5b00');
++  const sessionHues: Record<string, string> = {};
++  for (let i = 0; i < SESSION_HUES; i++) {
++    const seed = rotate(fill, (360 * i) / SESSION_HUES, 0.16);
++    sessionHues[`--session-hue-${i}`] = fit(seed, 4.5, [surface], dark);
++  }
+   const speakers = [surface, field, bg];
+   const speaker = (turn: number) =>
+     fit(rotate(fill, turn, 0.12), 4.5, speakers, dark);
+@@ -192,6 +199,7 @@ export function themeVariables(
+   const code = [well, diffAdd, diffDel, diffAddStrong, diffDelStrong];
+   const codeColour = (colour: string) => fit(colour, 4.5, code, dark);
+   return {
++    ...sessionHues,
+     '--ground': bg,
+     '--rail': rail,
+     '--surface': surface,
+diff --git a/web/src/lib/ui/prefs.svelte.ts b/web/src/lib/ui/prefs.svelte.ts
+index 2fa16dfd0..c68de2515 100644
+--- a/web/src/lib/ui/prefs.svelte.ts
++++ b/web/src/lib/ui/prefs.svelte.ts
+@@ -144,6 +144,18 @@ interface Saved {
+   focusOnHover: boolean;
+   /** Whether the sessions sit on the right, and search and settings on the left. */
+   sidebarRight: boolean;
++  boardSessionsFirst: boolean;
++  boardHeading: boolean;
++  closeBoardSessions: boolean;
++  closeOnArchive: boolean;
++  groupSessionsByProject: boolean;
++  separateWorking: boolean;
++  pinWorking: boolean;
++  pinArchived: boolean;
++  dynamicHeaders: boolean;
++  headerKaomoji: boolean;
++  sessionColours: boolean;
++  projectIcons: boolean;
+   /** The filter tokens a session list starts from while its search is empty, such as `-is:children -is:empty`. */
+   sessionFilter: string;
+   /** Whether zen mode's desk sits left of its chat rather than right. */
+@@ -270,6 +282,18 @@ function load(): Saved {
+     tiledBoards: false,
+     focusOnHover: false,
+     sidebarRight: false,
++    boardSessionsFirst: true,
++    boardHeading: true,
++    closeBoardSessions: true,
++    closeOnArchive: false,
++    groupSessionsByProject: false,
++    separateWorking: true,
++    pinWorking: true,
++    pinArchived: true,
++    dynamicHeaders: true,
++    headerKaomoji: true,
++    sessionColours: true,
++    projectIcons: true,
+     sessionFilter: DEFAULT_SESSION_FILTER,
+     deskLeft: false,
+     replySuggestions: true,
+@@ -301,6 +325,18 @@ function load(): Saved {
+         tiledBoards: saved.tiledBoards === true,
+         focusOnHover: saved.focusOnHover === true,
+         sidebarRight: saved.sidebarRight === true,
++        boardSessionsFirst: saved.boardSessionsFirst !== false,
++        boardHeading: saved.boardHeading !== false,
++        closeBoardSessions: saved.closeBoardSessions !== false,
++        closeOnArchive: saved.closeOnArchive === true,
++        groupSessionsByProject: saved.groupSessionsByProject === true,
++        separateWorking: saved.separateWorking !== false,
++        pinWorking: saved.pinWorking !== false,
++        pinArchived: saved.pinArchived !== false,
++        dynamicHeaders: saved.dynamicHeaders !== false,
++        headerKaomoji: saved.headerKaomoji !== false,
++        sessionColours: saved.sessionColours !== false,
++        projectIcons: saved.projectIcons !== false,
+         sessionFilter: readSessionFilter(saved.sessionFilter),
+         deskLeft: saved.deskLeft === true,
+         replySuggestions: saved.replySuggestions !== false,
+@@ -358,6 +394,18 @@ class Prefs {
+   tiledBoards = $state(this.#saved.tiledBoards);
+   focusOnHover = $state(this.#saved.focusOnHover);
+   sidebarRight = $state(this.#saved.sidebarRight);
++  boardSessionsFirst = $state(this.#saved.boardSessionsFirst);
++  boardHeading = $state(this.#saved.boardHeading);
++  closeBoardSessions = $state(this.#saved.closeBoardSessions);
++  closeOnArchive = $state(this.#saved.closeOnArchive);
++  groupSessionsByProject = $state(this.#saved.groupSessionsByProject);
++  separateWorking = $state(this.#saved.separateWorking);
++  pinWorking = $state(this.#saved.pinWorking);
++  pinArchived = $state(this.#saved.pinArchived);
++  dynamicHeaders = $state(this.#saved.dynamicHeaders);
++  headerKaomoji = $state(this.#saved.headerKaomoji);
++  sessionColours = $state(this.#saved.sessionColours);
++  projectIcons = $state(this.#saved.projectIcons);
+   sessionFilter = $state(this.#saved.sessionFilter);
+   deskLeft = $state(this.#saved.deskLeft);
+   replySuggestions = $state(this.#saved.replySuggestions);
+@@ -420,6 +468,18 @@ class Prefs {
+           tiledBoards: this.tiledBoards,
+           focusOnHover: this.focusOnHover,
+           sidebarRight: this.sidebarRight,
++          boardSessionsFirst: this.boardSessionsFirst,
++          boardHeading: this.boardHeading,
++          closeBoardSessions: this.closeBoardSessions,
++          closeOnArchive: this.closeOnArchive,
++          groupSessionsByProject: this.groupSessionsByProject,
++          separateWorking: this.separateWorking,
++          pinWorking: this.pinWorking,
++          pinArchived: this.pinArchived,
++          dynamicHeaders: this.dynamicHeaders,
++          headerKaomoji: this.headerKaomoji,
++          sessionColours: this.sessionColours,
++          projectIcons: this.projectIcons,
+           sessionFilter: this.sessionFilter,
+           deskLeft: this.deskLeft,
+           replySuggestions: this.replySuggestions,
+diff --git a/web/src/lib/workspace/ProjectIcon.svelte b/web/src/lib/workspace/ProjectIcon.svelte
+new file mode 100644
+index 000000000..598b66111
+--- /dev/null
++++ b/web/src/lib/workspace/ProjectIcon.svelte
+@@ -0,0 +1,111 @@
++<script module lang="ts">
++  import { profile } from '../board/storage';
++  import { monogram, projectIcons } from './project-icons';
++
++  const icons = projectIcons(`${profile}albedo.project-icons.v1`);
++</script>
++
++<script lang="ts">
++  import type { Session } from '../api';
++  import Button from '../ui/parts/Button.svelte';
++  import ProjectIconEditor from './ProjectIconEditor.svelte';
++  import { projectKey, projectLabel } from './project';
++
++  let {
++    session,
++    size = 16,
++    editable = false,
++    id,
++    describedby,
++  }: {
++    session: Session;
++    size?: number;
++    editable?: boolean;
++    id?: string;
++    describedby?: string;
++  } = $props();
++
++  const key = $derived(projectKey(session));
++  const initial = $derived(
++    monogram(session.location?.path ?? session.workspace),
++  );
++  const icon = $derived($icons.get(key) ?? '');
++  const label = $derived(`edit project icon for ${projectLabel(session)}`);
++  let editing = $state('');
++  let broken = $state('');
++</script>
++
++{#snippet badge(value: string, edge: number)}
++  <span
++    class="mark"
++    class:initial={!value || value === broken}
++    style:--edge-size="{edge}px"
++    aria-hidden="true"
++  >
++    {#if value.startsWith('data:image/png;base64,') && value !== broken}
++      <img
++        src={value}
++        alt=""
++        draggable="false"
++        onerror={() => (broken = value)}
++      />
++    {:else}
++      {value === broken ? initial : value || initial}
++    {/if}
++  </span>
++{/snippet}
++
++{#if editable}
++  <Button
++    variant="ghost"
++    class="nodrag"
++    size="sm"
++    style="padding: 0"
++    {label}
++    {id}
++    aria-describedby={describedby}
++    title={label}
++    aria-haspopup="dialog"
++    onclick={() => (editing = key)}
++  >
++    {@render badge(icon, size)}
++  </Button>
++  {#if editing === key}
++    <ProjectIconEditor
++      {session}
++      {icon}
++      {badge}
++      save={(value, signal) => icons.save(key, value, signal)}
++      close={() => (editing = '')}
++    />
++  {/if}
++{:else}
++  {@render badge(icon, size)}
++{/if}
++
++<style>
++  .mark {
++    display: inline-flex;
++    flex: none;
++    width: var(--edge-size);
++    height: var(--edge-size);
++    overflow: hidden;
++    align-items: center;
++    justify-content: center;
++    color: var(--accent);
++    font-size: calc(var(--edge-size) * 0.72);
++    font-weight: var(--weight-strong);
++    line-height: 1;
++    background: var(--accent-soft);
++    border-radius: var(--r-xs);
++  }
++  .initial {
++    color: var(--text);
++    background: color-mix(in srgb, var(--text) 20%, var(--surface));
++  }
++  img {
++    width: 100%;
++    height: 100%;
++    background: var(--raised);
++  }
++</style>
+diff --git a/web/src/lib/workspace/ProjectIconEditor.svelte b/web/src/lib/workspace/ProjectIconEditor.svelte
+new file mode 100644
+index 000000000..d9637471f
+--- /dev/null
++++ b/web/src/lib/workspace/ProjectIconEditor.svelte
+@@ -0,0 +1,143 @@
++<script lang="ts">
++  import { onDestroy, type Snippet } from 'svelte';
++  import type { Session } from '../api';
++  import { fitScale, MAX_IMAGE_BYTES, pictureSize } from '../chat/attachments';
++  import Button from '../ui/parts/Button.svelte';
++  import Dialog from '../ui/parts/Dialog.svelte';
++  import Field from '../ui/parts/Field.svelte';
++  import Input from '../ui/parts/Input.svelte';
++  import { isGlyph } from './project-icons';
++
++  let {
++    session,
++    icon,
++    badge,
++    save,
++    close,
++  }: {
++    session: Session;
++    icon: string;
++    badge: Snippet<[string, number]>;
++    save: (value: string, signal: AbortSignal) => Promise<string>;
++    close: () => void;
++  } = $props();
++
++  const pending = new AbortController();
++  onDestroy(() => pending.abort());
++  const form = $props.id();
++  let picker: HTMLInputElement;
++  let draft = $state<string>();
++  let picture = $state<string>();
++  let busy = $state(false);
++  let problem = $state('');
++  const value = $derived(draft ?? picture ?? icon);
++  const glyph = $derived(draft ?? (isGlyph(value) ? value : ''));
++  const error = $derived(glyph && !isGlyph(glyph) ? 'enter one character' : '');
++
++  async function choose(file: File) {
++    busy = true;
++    try {
++      if (file.size > MAX_IMAGE_BYTES) throw new Error();
++      const dimensions = pictureSize(new Uint8Array(await file.arrayBuffer()));
++      if (!dimensions || fitScale(dimensions) < 1) throw new Error();
++      const bitmap = await createImageBitmap(file);
++      try {
++        const canvas = document.createElement('canvas');
++        canvas.width = canvas.height = 48;
++        const brush = canvas.getContext('2d');
++        if (!brush) throw new Error();
++        const scale = 48 / Math.max(bitmap.width, bitmap.height);
++        const w = bitmap.width * scale;
++        const h = bitmap.height * scale;
++        brush.drawImage(bitmap, (48 - w) / 2, (48 - h) / 2, w, h);
++        picture = canvas.toDataURL();
++        draft = undefined;
++        problem = '';
++      } finally {
++        bitmap.close();
++      }
++    } catch {
++      problem = 'choose a small PNG, JPEG or WebP up to 5 MB';
++    } finally {
++      busy = false;
++    }
++  }
++
++  async function submit(event: SubmitEvent) {
++    event.preventDefault();
++    if (busy || error) return;
++    busy = true;
++    problem = await save(value, pending.signal);
++    busy = false;
++    if (!problem && !pending.signal.aborted) close();
++  }
++</script>
++
++<Dialog
++  aria-label="project icon"
++  class="nodrag nowheel nopan"
++  style="white-space: normal; cursor: auto; user-select: text"
++  oncancel={close}
++  dismissible
++  sheet
++>
++  {#snippet header()}
++    <h2>{@render badge(error ? icon : value, 32)} project icon</h2>
++    <p>For all sessions in {session.workspace} in this browser.</p>
++  {/snippet}
++  <form id={form} onsubmit={submit}>
++    <Field label="emoji or initial" {error}>
++      {#snippet control({ id, describedby, invalid })}
++        <Input
++          {id}
++          aria-describedby={describedby}
++          aria-invalid={invalid}
++          value={glyph}
++          disabled={busy}
++          maxlength={32}
++          onfocus={(event) => event.currentTarget.select()}
++          oninput={(event) => {
++            draft = event.currentTarget.value;
++            problem = '';
++          }}
++        />
++      {/snippet}
++    </Field>
++  </form>
++  <input
++    bind:this={picker}
++    type="file"
++    hidden
++    accept="image/png,image/jpeg,image/webp"
++    onchange={() => {
++      const file = picker.files?.[0];
++      picker.value = '';
++      if (file) void choose(file);
++    }}
++  />
++  <Button {busy} disabled={busy} onclick={() => picker.click()}>
++    choose image…
++  </Button>
++  {#if problem}<span role="alert">{problem}</span>{/if}
++  {#snippet footer()}
++    <Button
++      variant="ghost"
++      disabled={!value || busy}
++      onclick={() => {
++        draft = '';
++        problem = '';
++      }}
++    >
++      reset
++    </Button>
++    <Button onclick={close}>cancel</Button>
++    <Button
++      variant="primary"
++      type="submit"
++      {form}
++      disabled={busy || !!error || icon === value}
++    >
++      save
++    </Button>
++  {/snippet}
++</Dialog>
+diff --git a/web/src/lib/workspace/colour.ts b/web/src/lib/workspace/colour.ts
+new file mode 100644
+index 000000000..41c130772
+--- /dev/null
++++ b/web/src/lib/workspace/colour.ts
+@@ -0,0 +1,8 @@
++import { SESSION_HUES } from '../ui/foundation/theme';
++
++/** The same tint on any board, independent of the order in which its chats opened. */
++export function sessionColour(id: string): string {
++  let hash = 0;
++  for (const c of id) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
++  return `var(--session-hue-${hash % SESSION_HUES})`;
++}
+diff --git a/web/src/lib/workspace/project-icons.ts b/web/src/lib/workspace/project-icons.ts
+new file mode 100644
+index 000000000..51b7b2b69
+--- /dev/null
++++ b/web/src/lib/workspace/project-icons.ts
+@@ -0,0 +1,98 @@
++import { writable } from 'svelte/store';
++
++const graphemes = new Intl.Segmenter('en');
++const limit = 512 * 1024;
++const projects = 128;
++
++export function monogram(path: string): string {
++  const name = path.replace(/\/+$/, '').split('/').pop() || '/';
++  return graphemes.segment(name.toUpperCase()).containing(0)!.segment;
++}
++
++export function isGlyph(value: string): boolean {
++  return (
++    value.length <= 32 &&
++    /[\p{L}\p{N}\p{S}\p{P}]/u.test(value) &&
++    !/[\p{Cc}\p{Bidi_Control}]/u.test(value) &&
++    graphemes.segment(value).containing(0)?.segment === value
++  );
++}
++
++function valid(value: unknown): value is string {
++  return (
++    typeof value === 'string' &&
++    (isGlyph(value) ||
++      (value.length <= 16384 &&
++        /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(value)))
++  );
++}
++
++function read(key: string): Map<string, string> {
++  const saved = localStorage.getItem(key);
++  const icons = new Map<string, string>();
++  if (!saved) return icons;
++  if (saved.length > limit)
++    throw new Error('project icons exceed the storage limit');
++  let entries: unknown;
++  try {
++    entries = JSON.parse(saved);
++  } catch {
++    return icons;
++  }
++  if (Array.isArray(entries)) {
++    for (const entry of entries.slice(0, projects)) {
++      if (
++        Array.isArray(entry) &&
++        typeof entry[0] === 'string' &&
++        valid(entry[1])
++      )
++        icons.set(entry[0], entry[1]);
++    }
++  }
++  return icons;
++}
++
++/** One listener while icons are shown, including in a popped-out window. */
++export function projectIcons(key: string) {
++  const { subscribe, set } = writable(new Map<string, string>(), (publish) => {
++    function refresh(event?: StorageEvent) {
++      if (event?.key && event.key !== key) return;
++      try {
++        publish(read(key));
++      } catch {
++        publish(new Map());
++      }
++    }
++    if (typeof window === 'undefined') return;
++    refresh();
++    window.addEventListener('storage', refresh);
++    return () => window.removeEventListener('storage', refresh);
++  });
++
++  async function save(
++    project: string,
++    icon: string,
++    signal?: AbortSignal,
++  ): Promise<string> {
++    if (icon && !valid(icon)) return 'choose one emoji, letter or small image';
++    function write() {
++      const icons = read(key);
++      if (icon) icons.set(project, icon);
++      else icons.delete(project);
++      const saved = JSON.stringify([...icons]);
++      if (icons.size > projects || saved.length > limit)
++        return 'reset another project icon to make room';
++      localStorage.setItem(key, saved);
++      set(icons);
++      return '';
++    }
++    try {
++      // Windows share one map. Read it only once this writer has its turn.
++      const locks = globalThis.navigator?.locks;
++      return locks ? await locks.request(key, { signal }, write) : write();
++    } catch {
++      return 'could not save the icon in this browser';
++    }
++  }
++  return { subscribe, save };
++}
+diff --git a/web/src/lib/workspace/project.ts b/web/src/lib/workspace/project.ts
+new file mode 100644
+index 000000000..8db5e7d90
+--- /dev/null
++++ b/web/src/lib/workspace/project.ts
+@@ -0,0 +1,13 @@
++import type { Session } from '../api';
++import { sessionTarget } from '../api/transport';
++import { place } from '../ui/format';
++
++/** Same-named folders on different paths, hosts or paired machines stay distinct. */
++export function projectKey(session: Session): string {
++  const { machine } = sessionTarget(session.id);
++  return JSON.stringify([machine, session.workspace]);
++}
++
++export function projectLabel(session: Session): string {
++  return place(session.workspace) || '/';
++}
+diff --git a/web/src/lib/workspace/rail.ts b/web/src/lib/workspace/rail.ts
+new file mode 100644
+index 000000000..3cdbfb93a
+--- /dev/null
++++ b/web/src/lib/workspace/rail.ts
+@@ -0,0 +1,85 @@
++import type { Session } from '../api';
++
++const DAY = 86_400_000;
++
++/** Translate a visible move into the daemon's full pin order, including hidden
++ * rows. A missing neighbour (including a stale drag target) means no move. */
++export function pinMove(
++  order: string[],
++  id: string,
++  eligible: (other: string) => boolean,
++  move: 'ArrowUp' | 'ArrowDown' | { id: string; after: boolean },
++): { before: string | null } | undefined {
++  if (!order.includes(id) || !eligible(id)) return;
++  let target;
++  if (typeof move === 'string') {
++    const peers = order.filter(eligible);
++    const after = move === 'ArrowDown';
++    const next = peers[peers.indexOf(id) + (after ? 1 : -1)];
++    if (!next) return;
++    target = { id: next, after };
++  } else target = move;
++  const rest = order.filter((other) => other !== id);
++  const at = rest.indexOf(target.id);
++  if (at < 0 || !eligible(target.id)) return;
++  return { before: target.after ? (rest[at + 1] ?? null) : target.id };
++}
++
++/** Partition the rail's unarchived matches, never adding a session the filter omitted. */
++export function railGroups(
++  visible: Session[],
++  options: {
++    waiting: ReadonlySet<string>;
++    pinOrder: (a: Session, b: Session) => number;
++    board?: ReadonlySet<string>;
++    working?: (session: Session) => boolean;
++    project?: (session: Session) => string;
++    midnight?: number;
++  },
++) {
++  const midnight = options.midnight ?? new Date().setHours(0, 0, 0, 0);
++  const open = new Map<string, Session>();
++  const board: Session[] = [];
++  const pins: Session[] = [];
++  const working: Session[] = [];
++  const projects = new Map<string, Session[]>();
++  let projectCount = 0;
++  const today: Session[] = [];
++  const week: Session[] = [];
++  const earlier: Session[] = [];
++
++  for (const session of visible) {
++    if (options.waiting.has(session.id)) continue;
++    if (session.preferences.pinned) {
++      const group = options.board?.has(session.id) ? board : pins;
++      group.push(session);
++    } else if (options.working?.(session)) working.push(session);
++    else if (options.board?.has(session.id)) open.set(session.id, session);
++    else if (options.project) {
++      const key = options.project(session);
++      const rows = projects.get(key);
++      if (rows) rows.push(session);
++      else projects.set(key, [session]);
++      projectCount++;
++    } else {
++      const at = Date.parse(session.activity_at ?? '') || 0;
++      if (at >= midnight) today.push(session);
++      else if (at >= midnight - 6 * DAY) week.push(session);
++      else earlier.push(session);
++    }
++  }
++
++  // Open pins lead in saved pin order. The rest keep their window order.
++  board.sort(options.pinOrder);
++  for (const id of options.board ?? []) {
++    const session = open.get(id);
++    if (session) board.push(session);
++  }
++  const sections = [
++    { label: 'pinned', rows: pins.sort(options.pinOrder) },
++    { label: 'today', rows: today },
++    { label: 'this week', rows: week },
++    { label: 'earlier', rows: earlier },
++  ].filter((section) => section.rows.length);
++  return { board, sections, projects, projectCount, working };
++}

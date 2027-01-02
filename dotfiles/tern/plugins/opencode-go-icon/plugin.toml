@@ -1,0 +1,7 @@
+schema = 1
+id = "opencode-go-icon"
+name = "OpenCode Go icon"
+version = "0.1.0"
+description = "OpenCode's logo on the OpenCode Go usage widget, which Tern draws blank."
+window = "window.luau"
+styles = ["opencode-go-icon.css"]

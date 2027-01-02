@@ -85,7 +85,7 @@ index f3fe4e773..6d9785d38 100644
 @@ -280,6 +281,23 @@ pub fn a_server_that_fails_its_check_is_refused_for_its_kind_test() -> Nil {
    |> should_equal(before)
  }
-
+ 
 +pub fn default_persona_can_be_set_and_cleared_test() -> Nil {
 +  use home <- with_home
 +  let read = fn() {
@@ -112,7 +112,7 @@ index dda98dcbf..b18f628a3 100644
 +++ b/cli/internal/daemon/settings.go
 @@ -21,7 +21,8 @@ import (
  type ReloadResult struct{ Message, Warning string }
-
+ 
  type UIPreferences struct {
 -	AssistantName string
 +	AssistantName  string
@@ -121,7 +121,7 @@ index dda98dcbf..b18f628a3 100644
  	LiveOutput string
  	// Prometheus is requested at the next daemon start; nil on older daemons.
 @@ -388,7 +389,8 @@ func DismissNotice(ctx context.Context, conn *Connection, id string) (UIPreferen
-
+ 
  func uiPreferences(wire protocol.UISettings, etag string) UIPreferences {
  	return UIPreferences{
 -		AssistantName: value(wire.AssistantName), LiveOutput: cmp.Or(value(wire.LiveOutput), DefaultLiveOutput),
@@ -131,10 +131,10 @@ index dda98dcbf..b18f628a3 100644
  		DismissedNotices: wire.DismissedNotices, WebAllow: wire.WebAllow, ProxyAllow: wire.ProxyAllow,
  		Thinking: wire.Thinking, Tools: wire.Tools, ETag: etag,
 diff --git a/cli/internal/tui/commands.go b/cli/internal/tui/commands.go
-index d82b48a19..9fd807908 100644
+index d02f267f1..65b1747f8 100644
 --- a/cli/internal/tui/commands.go
 +++ b/cli/internal/tui/commands.go
-@@ -829,6 +829,7 @@ func (m *Workspace) ApplyUI(prefs daemon.UIPreferences) {
+@@ -830,6 +830,7 @@ func (m *Workspace) ApplyUI(prefs daemon.UIPreferences) {
  	}
  	if prefs.ETag != "" {
  		m.UI.AssistantName = prefs.AssistantName
@@ -156,7 +156,7 @@ index a9f9b3eae..8e766de29 100644
  	items      []pickerItem
 @@ -117,10 +118,11 @@ func newSearchInput(width int) textinput.Model {
  }
-
+ 
  // NewForNewSession creates a persona picker for starting a new session in workspace.
 -func NewForNewSession(conn *daemon.Connection, workspace string) Picker {
 +func NewForNewSession(conn *daemon.Connection, workspace, defaultID string) Picker {
@@ -168,7 +168,7 @@ index a9f9b3eae..8e766de29 100644
  		gen:       screenstate.NextGeneration(),
  		loading:   true,
 @@ -206,7 +208,11 @@ func (m *Picker) handleLoaded(msg personasLoadedMsg) (Picker, tea.Cmd) {
-
+ 
  func (m *Picker) populate(catalog []daemon.Persona) {
  	items := []pickerItem{{id: "", label: "No persona", detail: "Use the standard instructions"}}
 +	m.cursor = 0
@@ -188,7 +188,7 @@ index a9f9b3eae..8e766de29 100644
 -	m.cursor = 0
 -	m.applyFilter()
  }
-
+ 
  func (m *Picker) handleSelected(msg pickerSelectedMsg) (Picker, tea.Cmd) {
 diff --git a/cli/internal/tui/screens/pickers/personas/picker_test.go b/cli/internal/tui/screens/pickers/personas/picker_test.go
 index fa229d99c..5ceb4f527 100644
@@ -197,7 +197,7 @@ index fa229d99c..5ceb4f527 100644
 @@ -22,6 +22,31 @@ func personaCatalogFixture() []daemon.Persona {
  	return []daemon.Persona{{ID: "reviewer", Name: "Careful Reviewer", Revision: 1}, {ID: "scribe", Name: "Scribe", Revision: 1}}
  }
-
+ 
 +// The machine default only positions the cursor. A workspace persona with the
 +// same ID is a different choice, and moving back to No persona must stick.
 +func TestNewSessionPreselectsOnlyVisibleGlobalPersonas(t *testing.T) {
@@ -231,7 +231,7 @@ index 42771679a..8b225b5fd 100644
 --- a/cli/internal/tui/screens/pickers/personas/shot_test.go
 +++ b/cli/internal/tui/screens/pickers/personas/shot_test.go
 @@ -40,7 +40,7 @@ func personaDraftShot(width, height int) PageModel {
-
+ 
  func newPickerShot(width, height int) Picker {
  	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 -	m := NewForNewSession(conn, "/work/project")
@@ -266,10 +266,10 @@ index d9530311a..806a94f99 100644
  	m.State = AppStatePersonaPicker
  	return m.PersonaPicker.Init()
 diff --git a/docs/openapi.yaml b/docs/openapi.yaml
-index 097c0da63..c9a18cbc4 100644
+index 4b2e1999c..6d8d057e8 100644
 --- a/docs/openapi.yaml
 +++ b/docs/openapi.yaml
-@@ -16250,6 +16250,13 @@ components:
+@@ -16449,6 +16449,13 @@ components:
            description:
              Startup result for this daemon. Saving prometheus does not change it
              until the daemon restarts. Not a live scrape health check.
@@ -283,7 +283,7 @@ index 097c0da63..c9a18cbc4 100644
          assistant_name:
            description:
              Sender label shared by web and terminal chats. Empty uses albedo.
-@@ -16306,6 +16313,13 @@ components:
+@@ -16505,6 +16512,13 @@ components:
              Request the shared loopback metrics listener at the next daemon
              start. The operator must also supply a separate metrics port and
              bearer.
@@ -311,14 +311,14 @@ index 459c855b2..865a1cc5f 100644
    use _ <- result.try(check(string.trim(input.name) != "", "name is empty"))
    use _ <- result.try(validate_text(input.description, 1024))
 @@ -386,30 +386,10 @@ fn basename_without_md(path: String) -> String {
-
+ 
  pub fn file_id(path: String) -> Result(String, String) {
    let id = basename_without_md(path)
 -  use _ <- result.try(check(valid_id(id), "invalid persona filename"))
 +  use _ <- result.try(check(ledger.valid_id(id), "invalid persona filename"))
    Ok(id)
  }
-
+ 
 -fn valid_id(id: String) -> Bool {
 -  let bytes = <<id:utf8>>
 -  case bytes {
@@ -351,13 +351,13 @@ index 939dce6e4..f3eaa28f2 100644
  import gleam/json
  import gleam/option.{type Option, None, Some}
 +import gleam/string
-
+ 
  pub type Definition {
    Definition(
 @@ -44,6 +45,27 @@ pub type Error {
    Storage(String)
  }
-
+ 
 +/// The catalog ID shared by imports, edits and the interactive default.
 +pub fn valid_id(id: String) -> Bool {
 +  let bytes = <<id:utf8>>
@@ -388,7 +388,7 @@ index a98c4e684..885a12ce1 100644
 +++ b/robot-docs/settings.md
 @@ -7,7 +7,13 @@ use SQL-backed configuration. See [commands](commands.md) for command access and
  [sessions](sessions.md) for session state.
-
+ 
  The `ui` group persists `assistant_name` in `picker.json`. An empty or absent
 -name displays as `albedo` in chat.
 +name displays as `albedo` in chat. The same group stores `default_persona`, the
@@ -398,16 +398,16 @@ index a98c4e684..885a12ce1 100644
 +[Validation](../apps/albedo/src/albedo/platform/settings/settings.gleam) checks
 +the ID syntax, not catalog availability. This is a picker preference, not a
 +daemon override of supplied prompts or an instruction for subagents.
-
+ 
  The `ui` group's `live_output` is the home's default
  [live output pace](sessions.md#live-output-pace): `stream`, `capped`, or `off`,
 diff --git a/robot-docs/tui.md b/robot-docs/tui.md
-index 963d909f2..d8bc17fa2 100644
+index 4174e71f6..a2e042569 100644
 --- a/robot-docs/tui.md
 +++ b/robot-docs/tui.md
-@@ -606,10 +606,16 @@ Settings, and the CLI supports file import and archive. Follow the
+@@ -637,10 +637,16 @@ Settings, and the CLI supports file import and archive. Follow the
  ## Persona selection
-
+ 
  Starting a new session discovers personas for its workspace before admission. A
 -nonempty catalog opens a searchable picker with `No persona` first, while empty
 -or unavailable-extension catalogs keep ordinary creation. Pending discovery
@@ -423,16 +423,16 @@ index 963d909f2..d8bc17fa2 100644
 +Empty or unavailable-extension catalogs keep ordinary creation. Pending
 +discovery clears old choices, and generations fence late catalog replies and
 +queued choices. A failed read returns to the session list with a visible error.
-
+ 
  The picker then stays up with `Creating the session…` until the session opens.
  Refreshing the list, recorded opens and preference saves do not affect that.
 diff --git a/robot-docs/web.md b/robot-docs/web.md
-index b04855b33..e7c91151b 100644
+index 9f23782c0..633600ee4 100644
 --- a/robot-docs/web.md
 +++ b/robot-docs/web.md
-@@ -2098,8 +2098,14 @@ selection.
+@@ -2206,8 +2206,14 @@ selection.
  ### Selecting personas in sessions
-
+ 
  [`NewSession.svelte`](../web/src/lib/NewSession.svelte) offers persona selection
 -before model choice. Changing the workspace clears the selection and ignores
 -stale discovery replies, and model and effort controls stay disabled while
@@ -448,21 +448,21 @@ index b04855b33..e7c91151b 100644
  persona's model can be selected even when its known profile omits that model
  from the catalog, while explicit model and effort choices still override persona
 diff --git a/web/scripts/tests/sessions/new-session.test.mjs b/web/scripts/tests/sessions/new-session.test.mjs
-index 6792ad374..8fb96dc26 100644
+index 6fb7a7602..e2f08e1e3 100644
 --- a/web/scripts/tests/sessions/new-session.test.mjs
 +++ b/web/scripts/tests/sessions/new-session.test.mjs
-@@ -68,6 +68,7 @@ const personaHelperSource = stripTypeScriptTypes(
-   { mode: 'transform' },
+@@ -66,6 +66,7 @@ const personaHelperSource = stripTypeScriptTypes(
+   ).replace(/^import type .*;\n/gm, ''),
  );
  const {
 +  initialPersona,
    isPersonaSelectionBlocked,
    resolvedPersonaEffort,
    resolvedPersonaModel,
-@@ -76,6 +77,15 @@ const {
+@@ -74,6 +75,15 @@ const {
    `data:text/javascript;base64,${Buffer.from(personaHelperSource).toString('base64')}`
  );
-
+ 
 +test('new sessions preselect only the visible global persona', () => {
 +  const global = { id: 'reviewer', workspace: '' };
 +  const project = { ...global, workspace: '/work' };
@@ -476,10 +476,10 @@ index 6792ad374..8fb96dc26 100644
    check(
      fc.property(
 diff --git a/web/src/lib/NewSession.svelte b/web/src/lib/NewSession.svelte
-index 12d793925..4c67231c2 100644
+index 69a857fa4..b6c13ea78 100644
 --- a/web/src/lib/NewSession.svelte
 +++ b/web/src/lib/NewSession.svelte
-@@ -10,6 +10,7 @@
+@@ -11,6 +11,7 @@
      personas,
      promptsForPersona,
      profiles,
@@ -487,7 +487,7 @@ index 12d793925..4c67231c2 100644
      recentWorkspaces,
      sendMessage,
      uuidv7,
-@@ -22,6 +23,7 @@
+@@ -24,6 +25,7 @@
      type RecentWorkspace,
      type Session,
    } from './api';
@@ -503,7 +503,7 @@ index 12d793925..4c67231c2 100644
      isPersonaSelectionBlocked,
      resolvedPersonaEffort,
      resolvedPersonaModel,
-@@ -429,10 +432,25 @@
+@@ -406,10 +409,25 @@
      selectedPersonaDetail = null;
      personaResolving = false;
      effort = 'inherit';
@@ -532,7 +532,7 @@ index 12d793925..4c67231c2 100644
          },
          (error) => {
            if (
-@@ -560,7 +578,8 @@
+@@ -480,7 +498,8 @@
      effort = 'inherit';
      if (!id || !folder) return;
      personaResolving = true;
@@ -549,7 +549,7 @@ index c7f542021..8a41a7f33 100644
 @@ -7,6 +7,11 @@ export type PersonaSelectionState = {
    detail: PersonaDetail | null;
  };
-
+ 
 +/** A project with the same ID must not silently replace the global default. */
 +export function initialPersona(rows: Persona[], id?: string): string {
 +  return rows.find((row) => row.id === id && !row.workspace)?.id ?? '';
@@ -572,7 +572,7 @@ index 8e738bfd7..3495e74b2 100644
    import Checkbox from '../ui/parts/Checkbox.svelte';
 @@ -376,6 +377,37 @@
  </script>
-
+ 
  <section class="personas" aria-label="Personas">
 +  {#if !workspace.trim() && uiSettings.defaultPersona !== undefined}
 +    {@const current = uiSettings.defaultPersona}
@@ -609,20 +609,20 @@ index 8e738bfd7..3495e74b2 100644
      Personas are saved in the catalog, not written back to source files. Project
      scope shadows global entries with the same ID.
 diff --git a/web/src/lib/settings/ui-settings.svelte.ts b/web/src/lib/settings/ui-settings.svelte.ts
-index 65631ed4c..c5347c72d 100644
+index 4e09aa2b9..9cc82d374 100644
 --- a/web/src/lib/settings/ui-settings.svelte.ts
 +++ b/web/src/lib/settings/ui-settings.svelte.ts
 @@ -81,6 +81,7 @@ class UISettings {
-   constructor(readonly machine = '') {}
+   readonly machine: string;
    peerRevision = $state(0);
    name = $state('');
 +  defaultPersona = $state<string>();
    liveOutput = $state<LiveOutput>(DEFAULT_LIVE_OUTPUT);
    prometheus = $state<{
      requested: boolean;
-@@ -94,6 +95,7 @@ class UISettings {
-   #patching = false;
-
+@@ -98,6 +99,7 @@ class UISettings {
+   }
+ 
    #take(value: UI, etag: string) {
 +    this.defaultPersona = value.default_persona;
      this.name = value.assistant_name ?? '';

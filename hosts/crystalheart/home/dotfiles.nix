@@ -20,6 +20,14 @@ in
     # LazyVim writes lazy-lock.json, so point at the repo instead of the store.
     # The repo must be cloned at this path on the installed system.
     "nvim".source = config.lib.file.mkOutOfStoreSymlink "${repo}/nvim";
+
+    # Tern plugin linked in place (what `tern plugin link` writes), so edits
+    # reload live. Draws OpenCode's logo on the OpenCode Go usage widget,
+    # which Tern 1.0.1 leaves blank; drop it once Tern ships the logo alias.
+    "tern/plugins/opencode-go-icon.path".text = "${repo}/tern/plugins/opencode-go-icon\n";
+    "tern/plugins/spark.path".text = "${repo}/tern/plugins/spark\n";
+
+    "bloom/away.luau".source = config.lib.file.mkOutOfStoreSymlink "${repo}/bloom/away.luau";
   };
 
   # Pi coding agent — tracked config files symlinked so Pi can write updates

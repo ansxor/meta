@@ -10,7 +10,7 @@ modelRoles:
   web: openai-codex/gpt-6-luna
   speech: local/phonon-31m
   smol: opencode-go/muse-ember-1.1:high
-  image: openrouter/openai/gpt-image-2.5-sunburst
+  image: openai-codex/gpt-image-2
   default: opencode-go/muse-ember-1.1:high
   commit: anthropic/claude-haiku-5-5:low
   plan: anthropic/claude-opus-5-5:xhigh
@@ -18,9 +18,12 @@ modelRoles:
 advisor:
   enabled: false
   syncBacklog: "3"
+contextFiles:
+  extra:
+    - AGENTS.shared.md
 emojiAutocomplete: false
 ask:
-  timeout: 10
+  timeout: 120
 power:
   sleepPrevention: system
 features:
@@ -56,12 +59,12 @@ task:
 todo:
   enabled: false
 browser:
-  headless: true
+  headless: false
 github:
   enabled: true
 composer:
   shape: band
-hideThinkingBlock: true
+hideThinkingBlock: false
 retry:
   fallbackChains:
     speech: []
@@ -103,3 +106,5 @@ mnemopi:
   autoRetain: false
 prewalk:
   enabled: false
+claudeResets:
+  autoRedeemWeekly: no

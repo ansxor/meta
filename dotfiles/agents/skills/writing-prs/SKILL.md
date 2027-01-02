@@ -24,7 +24,7 @@ One or two sentences: what it changes and why, including the odd symptom that le
 
 ## Screenshots
 
-`gh pr create` and `gh pr edit` both take `--attach '<file>#<alt text>'` (up to 50 files). It uploads to GitHub's `user-attachments` and puts a stable URL in the body. A markdown reference in the body such as `![alt](./shot.png)` is rewritten to the uploaded asset, so write the body with local paths and attach the same files; with no body flag, `--attach` appends the upload to the existing body. Run it from inside the repo, since `gh pr create` resolves the head branch through git, and keep the image files there or pass absolute paths.
+`gh pr create` and `gh pr edit` both take `--attach '<file>#<alt text>'` (up to 50 files). It uploads to GitHub's `user-attachments` and puts a stable URL in the body. A markdown reference in the body such as `![alt](./shot.png)` is rewritten to the uploaded asset, so write the body with local paths and attach the same files; with no body flag, `--attach` appends the upload to the existing body. Run it from inside the repo, since `gh pr create` resolves the head branch through git, and keep the image files there or pass absolute paths. (The voice and structure rules apply on other forges such as Tangled too; `gh`, `--attach`, and GitHub permalink URLs are GitHub-specific.)
 
 ## Larger PRs
 
@@ -44,20 +44,20 @@ One or two sentences: what it changes and why, including the odd symptom that le
   - Good: `<summary>Swapped output channels at DAC</summary>`, `<summary>Switched default gain model to SingleStage</summary>`, `<summary>Rewired OTIS→ESP→DAC paths and removed 0.5x mix scaling</summary>`
   - A reader scanning down the summaries must immediately see *what happened* without clicking open anything.
 - Keep details inside the fold high-level. Do not dump fine-grained benchmark numbers, frequency ranges, or register math unless absolutely necessary to grasp the change. Give the *why* conceptually ("because pair 0 is unconnected on the board and ESP feeds the DAC directly, causing low volume", not dB breakdowns and millisecond slices). Let the code and linked notes carry the fine details.
-- Link inline on the prose phrase the target supports (`[bankswitches pages](…)`, `[ramp down through their release phase](…)`), not with the file name as the link text. Prefer permalinks to the specific line range in `docs/notes/…` that holds the evidence or disassembly, with code permalinks where the code itself is the point.
-- All permalinks are pinned to the head commit's full SHA (`https://github.com/<owner>/<repo>/blob/<full-sha>/<path>#L<a>-L<b>`) or the external repo's pinned commit, never branch names or bare paths.
+- Link inline on the prose phrase the target supports (`[bankswitches pages](…)`, `[ramp down through their release phase](…)`), not with the file name as the link text. Prefer permalinks to the specific line range in investigation notes (e.g. `docs/notes/…`) when present, with code permalinks where the code itself is the point.
+- All permalinks are pinned to the pushed head commit's full SHA (`https://github.com/<owner>/<repo>/blob/<full-sha>/<path>#L<a>-L<b>`) or the external repo's pinned commit, never branch names or bare paths (refresh them if the branch is later rebased or amended).
 - No before/after tables, code-constant tables or implementation diagrams.
 
 ## Not in the body
 
 Verification/test sections, CI status, file lists, implementation plans, task lists. Mention test runs and CI in chat.
 
-## Check before pushing
+## Check before and after posting
 
-- Open every permalink target at the SHA and confirm the lines are the ones meant.
+- Push the branch first so the head SHA exists on the remote, then verify every permalink target and line range matches that SHA.
 - Check summary titles: are they unbolded concrete actions (`Swapped...`, `Added...`, `Removed...`, `Fixed...`) rather than category names?
 - Are 1-sentence minor items in plain bullets rather than empty-feeling folds?
-- Re-read the pushed body (`gh pr view <n> --json body`) to confirm it landed intact and every attachment was rewritten to a `user-attachments` URL.
+- After creating or editing, re-read the body (`gh pr view <n> --json body`) to confirm it landed intact and every attachment was rewritten to a `user-attachments` URL.
 
 ## Examples
 

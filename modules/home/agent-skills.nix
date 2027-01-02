@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ config, lib, ... }:
 
 # One set of skills for every coding agent. Sources live in
 # dotfiles/agents/skills/<name>/ and are rendered per harness at eval time.
@@ -64,6 +64,16 @@ let
       dir = ".gemini/config/skills";
       spawn = "a subagent";
       ask = "a direct question to the user";
+      lsp = "the language server";
+      skill = name: "the `${name}` skill";
+    };
+  }
+  # Only on hosts that import Albedo's module.
+  // lib.optionalAttrs (config.programs.albedo.enable or false) {
+    albedo = {
+      dir = ".albedo/skills";
+      spawn = "`agents.self.spawn`";
+      ask = "`ask`";
       lsp = "the language server";
       skill = name: "the `${name}` skill";
     };

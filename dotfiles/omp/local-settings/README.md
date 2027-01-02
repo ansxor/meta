@@ -12,6 +12,7 @@ plain source in the nix-config repo.
 | Project | Canonical dir | Symlinked into | Applies |
 |---|---|---|---|
 | dreamscape | `dreamscape/` | `~/Workspace/dreamscape/.omp/` | C/C++/Go design rules split from `localagents/prompts/20_design.md`: `RULES.md` = condensed sticky principles, `AGENTS.md` = module-format and testing detail |
+| zachary | `zachary/` | `<zachary-repo>/.omp/` | Pseudocode architecture & Python/code-style conventions for Zachary's projects: `RULES.md` = sticky style/flow rules, `AGENTS.md` = full principles and refactoring procedure |
 
 ## Adding a project
 

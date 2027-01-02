@@ -12,6 +12,9 @@ in
   home.packages = [
     inputs.sonora.packages.${pkgs.stdenv.hostPlatform.system}.default
 
+    # Pinned newer nixpkgs' yt-dlp; see nixpkgs-ytdlp in flake.nix.
+    inputs.nixpkgs-ytdlp.legacyPackages.${pkgs.stdenv.hostPlatform.system}.yt-dlp
+
     # Not in nixpkgs; local package of the upstream release (pkgs/hushmic).
     (pkgs.callPackage ../../../../pkgs/hushmic/package.nix { })
 
@@ -32,7 +35,6 @@ in
     pinta
     aseprite
     gst_all_1.gst-plugins-bad
-    yt-dlp
     ffmpeg
     spotify
     spicetify-cli

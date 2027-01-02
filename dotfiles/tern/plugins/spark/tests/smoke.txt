@@ -1,0 +1,6 @@
+size 1100 820
+plugins run plugin.spark.open
+expect-node ".sp-setup"
+expect-node ".sp-textarea"
+expect-node ".sp-btn-primary"
+shot setup

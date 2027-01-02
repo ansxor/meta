@@ -26,6 +26,7 @@
 
     # Password / notes / communication
     discord
+    (callPackage ../../../../pkgs/discord-phoenix/package.nix { })
     discordchatexporter-desktop
     beeper
     notion-electron
